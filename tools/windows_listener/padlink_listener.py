@@ -9,11 +9,13 @@ Usage:
     python tools/windows_listener/padlink_listener.py
 """
 
+import argparse
 import ctypes
 from ctypes import wintypes
 import socket
 import struct
 import sys
+import time
 
 HOST = "127.0.0.1"
 PORT = 5555
@@ -44,6 +46,10 @@ KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 
 MAPVK_VK_TO_VSC = 0
+ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000
+
+_UNPACK_MOUSE = struct.Struct(">hh")
+_UNPACK_SCROLL = struct.Struct(">h")
 
 # Modifier bitmask (matches USB HID report byte 0 / KeyMap.kt)
 MOD_MAP = [
@@ -164,8 +170,19 @@ class Win32Injector:
         self.user32.SendInput.restype = wintypes.UINT
         self.user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
         self.user32.MapVirtualKeyW.restype = wintypes.UINT
+        self._scan_cache: dict[int, int] = {
+            vk: self.user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
+            for vk in set(HID_TO_VK.values())
+        }
         self.held_vks: set[int] = set()
         self.held_buttons: set[int] = set()
+        # Reused INPUT struct eliminates per-move allocations on the hot mouse path.
+        self._mouse_move_input = INPUT(
+            type=INPUT_MOUSE,
+            union=_INPUT_UNION(
+                mi=MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0)
+            ),
+        )
 
     def _send(self, inp: INPUT) -> None:
         sent = self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
@@ -174,13 +191,10 @@ class Win32Injector:
             print(f"[warn] SendInput failed (error {err})", flush=True)
 
     def mouse_move(self, dx: int, dy: int) -> None:
-        inp = INPUT(
-            type=INPUT_MOUSE,
-            union=_INPUT_UNION(
-                mi=MOUSEINPUT(dx=dx, dy=dy, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0)
-            ),
-        )
-        self._send(inp)
+        mi = self._mouse_move_input.union.mi
+        mi.dx = dx
+        mi.dy = dy
+        self._send(self._mouse_move_input)
 
     def mouse_button(self, button: int, down: bool) -> None:
         flag_map = {
@@ -221,7 +235,7 @@ class Win32Injector:
             flags |= KEYEVENTF_EXTENDEDKEY
         if not down:
             flags |= KEYEVENTF_KEYUP
-        scan = self.user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
+        scan = self._scan_cache.get(vk, 0)
         inp = INPUT(
             type=INPUT_KEYBOARD,
             union=_INPUT_UNION(
@@ -276,27 +290,27 @@ class Win32Injector:
         print("[info] Released all inputs", flush=True)
 
 
-def recv_exact(conn: socket.socket, size: int) -> bytes | None:
-    buf = bytearray()
-    while len(buf) < size:
-        chunk = conn.recv(size - len(buf))
-        if not chunk:
-            return None
-        buf.extend(chunk)
-    return bytes(buf)
+def recv_exact(conn: socket.socket, buf: bytearray, view: memoryview) -> bool:
+    received = 0
+    while received < FRAME_SIZE:
+        n = conn.recv_into(view[received:], FRAME_SIZE - received)
+        if n == 0:
+            return False
+        received += n
+    return True
 
 
 def handle_frame(injector: Win32Injector, frame: bytes) -> None:
     msg_type = frame[0]
     if msg_type == TYPE_MOUSE_MOVE:
-        dx, dy = struct.unpack(">hh", frame[1:5])
+        dx, dy = _UNPACK_MOUSE.unpack_from(frame, 1)
         injector.mouse_move(dx, dy)
     elif msg_type == TYPE_MOUSE_BUTTON:
         button = frame[1]
         down = frame[2] != 0
         injector.mouse_button(button, down)
     elif msg_type == TYPE_SCROLL:
-        (dy,) = struct.unpack(">h", frame[1:3])
+        (dy,) = _UNPACK_SCROLL.unpack_from(frame, 1)
         injector.scroll(dy)
     elif msg_type == TYPE_KEY_TAP:
         usage = frame[1]
@@ -313,14 +327,96 @@ def handle_frame(injector: Win32Injector, frame: bytes) -> None:
         print(f"[warn] Unknown frame type: 0x{msg_type:02X}", flush=True)
 
 
+class PacketStats:
+    """Tracks packet rate and inter-arrival latency deltas when --stats is enabled."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        now = time.perf_counter()
+        self._window_start = now
+        self._last_pkt: float | None = None
+        self._count = 0
+        self._delta_count = 0
+        self._delta_sum_ms = 0.0
+        self._delta_min_ms = float("inf")
+        self._delta_max_ms = 0.0
+
+    def record(self) -> None:
+        now = time.perf_counter()
+        self._count += 1
+        if self._last_pkt is not None:
+            dt_ms = (now - self._last_pkt) * 1000.0
+            self._delta_count += 1
+            self._delta_sum_ms += dt_ms
+            if dt_ms < self._delta_min_ms:
+                self._delta_min_ms = dt_ms
+            if dt_ms > self._delta_max_ms:
+                self._delta_max_ms = dt_ms
+        self._last_pkt = now
+
+        elapsed = now - self._window_start
+        if elapsed >= 1.0:
+            rate = self._count / elapsed
+            if self._delta_count > 0:
+                avg_ms = self._delta_sum_ms / self._delta_count
+                print(
+                    f"[stats] {rate:5.1f} pkt/s | avg {avg_ms:5.2f} ms | "
+                    f"min {self._delta_min_ms:5.2f} ms | max {self._delta_max_ms:5.2f} ms",
+                    flush=True,
+                )
+            else:
+                print(f"[stats] {rate:5.1f} pkt/s", flush=True)
+            self._window_start = now
+            self._count = 0
+            self._delta_count = 0
+            self._delta_sum_ms = 0.0
+            self._delta_min_ms = float("inf")
+            self._delta_max_ms = 0.0
+
+
+def elevate_process_priority() -> None:
+    """Boost listener priority so heavy games don't starve input injection."""
+    if sys.platform != "win32":
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.SetPriorityClass.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel32.SetPriorityClass.restype = wintypes.BOOL
+        handle = kernel32.GetCurrentProcess()
+        if kernel32.SetPriorityClass(handle, ABOVE_NORMAL_PRIORITY_CLASS):
+            print("[info] Process priority set to ABOVE_NORMAL", flush=True)
+        else:
+            print("[warn] Could not raise process priority", flush=True)
+    except Exception as exc:
+        print(f"[warn] Priority boost skipped: {exc}", flush=True)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="PadLink Windows USB TCP listener")
+    parser.add_argument(
+        "--stats",
+        action="store_true",
+        help="Print packet rate and inter-arrival latency summary once per second",
+    )
+    args = parser.parse_args()
+    stats = PacketStats() if args.stats else None
+
+    elevate_process_priority()
     injector = Win32Injector()
+    frame_buf = bytearray(FRAME_SIZE)
+    frame_view = memoryview(frame_buf)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         server.bind((HOST, PORT))
         server.listen(1)
         print(f"[info] PadLink USB listener listening on {HOST}:{PORT}", flush=True)
         print("[info] Run: adb reverse tcp:5555 tcp:5555", flush=True)
+        if stats is not None:
+            print("[info] Stats logging enabled (1 s interval)", flush=True)
 
         while True:
             try:
@@ -330,15 +426,16 @@ def main() -> None:
                 injector.release_all()
                 break
 
-            print(f"[info] Client connected: {addr}", flush=True)
             with conn:
                 conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                if stats is not None:
+                    stats.reset()
+                print(f"[info] Client connected: {addr}", flush=True)
                 try:
-                    while True:
-                        frame = recv_exact(conn, FRAME_SIZE)
-                        if frame is None:
-                            break
-                        handle_frame(injector, frame)
+                    while recv_exact(conn, frame_buf, frame_view):
+                        if stats is not None:
+                            stats.record()
+                        handle_frame(injector, frame_buf)
                 except (ConnectionResetError, OSError) as exc:
                     print(f"[info] Connection closed: {exc}", flush=True)
                 finally:

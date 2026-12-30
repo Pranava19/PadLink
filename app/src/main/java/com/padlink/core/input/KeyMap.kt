@@ -18,6 +18,7 @@ object KeyMap {
     const val KEY_DOWN: Int = 0x51
     const val KEY_UP: Int = 0x52
 
+    const val KEY_PRINT_SCREEN: Int = 0x46
     const val KEY_HOME: Int = 0x4A
     const val KEY_PAGE_UP: Int = 0x4B
     const val KEY_DELETE: Int = 0x4C

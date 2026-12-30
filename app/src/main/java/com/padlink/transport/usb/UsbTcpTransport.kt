@@ -1,5 +1,6 @@
 package com.padlink.transport.usb
 
+import android.util.Log
 import com.padlink.core.input.InputEvent
 import com.padlink.core.transport.ConnectionState
 import com.padlink.core.transport.InputTransport
@@ -26,6 +27,11 @@ class UsbTcpTransport(
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
+    private val queueLock = Any()
+    private var pendingDx: Int = 0
+    private var pendingDy: Int = 0
+    private val frameQueue = ArrayDeque<ByteArray>()
+
     @Volatile
     private var socket: Socket? = null
 
@@ -33,56 +39,106 @@ class UsbTcpTransport(
     private var writerJob: Job? = null
 
     @Volatile
-    private var outChannel: Channel<ByteArray> = Channel(Channel.UNLIMITED)
+    private var wakeSignal: Channel<Unit> = Channel(Channel.CONFLATED)
 
     override suspend fun start() {
         stop()
         _state.value = ConnectionState.Connecting
+        Log.d(TAG, "start() connecting to $host:$port")
 
-        val channel = Channel<ByteArray>(Channel.UNLIMITED)
-        outChannel = channel
+        val signal = Channel<Unit>(Channel.CONFLATED)
+        wakeSignal = signal
+
+        val targetHost = host
+        val targetPort = port
 
         val connectedSocket = try {
             withContext(Dispatchers.IO) {
+                val address = InetSocketAddress(targetHost, targetPort)
                 Socket().apply {
                     tcpNoDelay = true
-                    connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+                    sendBufferSize = SEND_BUFFER_BYTES
+                    trafficClass = IPTOS_LOWDELAY
+                    connect(address, CONNECT_TIMEOUT_MS)
                 }
             }
-        } catch (_: IOException) {
-            channel.close()
-            _state.value = ConnectionState.Unavailable("USB listener not reachable")
+        } catch (e: IOException) {
+            signal.close()
+            Log.e(TAG, "USB connect failed for $host:$port", e)
+            _state.value = ConnectionState.Unavailable(
+                "USB listener not running. Start the Windows companion app and tap Reconnect."
+            )
             return
         } catch (e: Exception) {
-            channel.close()
-            _state.value = ConnectionState.Unavailable(e.message ?: "USB connection failed")
+            signal.close()
+            Log.e(TAG, "USB connect error", e)
+            _state.value = ConnectionState.Unavailable(
+                "USB connection failed. Check your cable and try again."
+            )
             return
         }
 
         socket = connectedSocket
+        Log.d(TAG, "Connected to $host:$port")
         _state.value = ConnectionState.Connected("USB ($host:$port)")
 
         writerJob = scope.launch {
+            // Reused 5-byte frame buffer eliminates per-move ByteArray/InputEvent allocations.
+            val mouseMoveFrame = byteArrayOf(UsbProtocol.TYPE_MOUSE_MOVE, 0, 0, 0, 0)
             try {
                 val out = connectedSocket.getOutputStream()
-                for (frame in channel) {
-                    out.write(frame)
-                    out.flush()
+                for (ignored in signal) {
+                    while (true) {
+                        val moveDx: Int
+                        val moveDy: Int
+                        val nextFrame: ByteArray?
+                        synchronized(queueLock) {
+                            moveDx = pendingDx
+                            moveDy = pendingDy
+                            pendingDx = 0
+                            pendingDy = 0
+                            nextFrame = frameQueue.removeFirstOrNull()
+                        }
+                        if (moveDx == 0 && moveDy == 0 && nextFrame == null) break
+
+                        if (moveDx != 0 || moveDy != 0) {
+                            val clampedDx = moveDx.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                            val clampedDy = moveDy.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                            mouseMoveFrame[1] = ((clampedDx shr 8) and 0xFF).toByte()
+                            mouseMoveFrame[2] = (clampedDx and 0xFF).toByte()
+                            mouseMoveFrame[3] = ((clampedDy shr 8) and 0xFF).toByte()
+                            mouseMoveFrame[4] = (clampedDy and 0xFF).toByte()
+                            out.write(mouseMoveFrame)
+                            out.flush()
+                        }
+                        if (nextFrame != null) {
+                            out.write(nextFrame)
+                            out.flush()
+                        }
+                    }
                 }
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                Log.e(TAG, "USB write IOException for $host:$port", e)
                 if (socket === connectedSocket) {
                     closeSocketQuietly(connectedSocket)
                     socket = null
-                    _state.value = ConnectionState.Unavailable("USB connection lost")
+                    clearQueue()
+                    _state.value = ConnectionState.Unavailable(
+                        "USB connection lost. Check your cable and tap Reconnect."
+                    )
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e(TAG, "USB write error for $host:$port", e)
                 if (socket === connectedSocket) {
                     closeSocketQuietly(connectedSocket)
                     socket = null
-                    _state.value = ConnectionState.Unavailable("USB write error")
+                    clearQueue()
+                    _state.value = ConnectionState.Unavailable(
+                        "USB connection error. Tap Reconnect to try again."
+                    )
                 }
             } finally {
-                channel.close()
+                signal.close()
             }
         }
     }
@@ -94,11 +150,12 @@ class UsbTcpTransport(
     override fun stop() {
         val prevJob = writerJob
         val prevSocket = socket
-        val prevChannel = outChannel
+        val prevSignal = wakeSignal
         writerJob = null
         socket = null
 
-        prevChannel.close()
+        clearQueue()
+        prevSignal.close()
         prevJob?.cancel()
         if (prevSocket != null) {
             closeSocketQuietly(prevSocket)
@@ -108,12 +165,33 @@ class UsbTcpTransport(
 
     override fun send(event: InputEvent) {
         if (_state.value !is ConnectionState.Connected) return
-        outChannel.trySend(UsbProtocol.encode(event))
+        synchronized(queueLock) {
+            if (event is InputEvent.MouseMove) {
+                pendingDx += event.dx
+                pendingDy += event.dy
+            } else {
+                frameQueue.addLast(UsbProtocol.encode(event))
+            }
+        }
+        wakeSignal.trySend(Unit)
     }
 
     override fun releaseAll() {
         if (_state.value !is ConnectionState.Connected) return
-        outChannel.trySend(UsbProtocol.encodeReleaseAll())
+        synchronized(queueLock) {
+            pendingDx = 0
+            pendingDy = 0
+            frameQueue.addLast(UsbProtocol.encodeReleaseAll())
+        }
+        wakeSignal.trySend(Unit)
+    }
+
+    private fun clearQueue() {
+        synchronized(queueLock) {
+            pendingDx = 0
+            pendingDy = 0
+            frameQueue.clear()
+        }
     }
 
     private fun closeSocketQuietly(target: Socket) {
@@ -125,6 +203,9 @@ class UsbTcpTransport(
     }
 
     companion object {
+        private const val TAG = "PadLinkUSB"
         private const val CONNECT_TIMEOUT_MS = 2_000
+        private const val SEND_BUFFER_BYTES = 4_096
+        private const val IPTOS_LOWDELAY = 0x10
     }
 }

@@ -55,6 +55,26 @@ class SettingsRepository(private val context: Context) {
         prefs[KEY_DRAFT_MODE] ?: false
     }
 
+    val scrollSpeed: Flow<Float> = safeData.map { prefs ->
+        (prefs[KEY_SCROLL_SPEED] ?: DEFAULT_SCROLL_SPEED).coerceIn(0.5f, 3.0f)
+    }
+
+    val tapToClick: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_TAP_TO_CLICK] ?: true
+    }
+
+    val naturalScroll: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_NATURAL_SCROLL] ?: true
+    }
+
+    val hapticFeedback: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_HAPTIC_FEEDBACK] ?: true
+    }
+
+    val keepScreenOn: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_KEEP_SCREEN_ON] ?: true
+    }
+
     suspend fun setSensitivity(value: Float) {
         dataStore.edit { prefs ->
             prefs[KEY_SENSITIVITY] = value.coerceIn(0.5f, 3.0f)
@@ -79,14 +99,50 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setScrollSpeed(value: Float) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SCROLL_SPEED] = value.coerceIn(0.5f, 3.0f)
+        }
+    }
+
+    suspend fun setTapToClick(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TAP_TO_CLICK] = enabled
+        }
+    }
+
+    suspend fun setNaturalScroll(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_NATURAL_SCROLL] = enabled
+        }
+    }
+
+    suspend fun setHapticFeedback(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HAPTIC_FEEDBACK] = enabled
+        }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_KEEP_SCREEN_ON] = enabled
+        }
+    }
+
     companion object {
         const val DEFAULT_SENSITIVITY: Float = 1.5f
+        const val DEFAULT_SCROLL_SPEED: Float = 1.0f
         val DEFAULT_QUICK_KEYS: List<String> = listOf("B", "N", "?")
 
         private const val QUICK_KEY_SEPARATOR = "\u001F"
         private val KEY_SENSITIVITY = floatPreferencesKey("sensitivity")
+        private val KEY_SCROLL_SPEED = floatPreferencesKey("scroll_speed")
         private val KEY_TRANSPORT_MODE = stringPreferencesKey("transport_mode")
         private val KEY_QUICK_KEYS = stringPreferencesKey("quick_keys")
         private val KEY_DRAFT_MODE = booleanPreferencesKey("draft_mode")
+        private val KEY_TAP_TO_CLICK = booleanPreferencesKey("tap_to_click")
+        private val KEY_NATURAL_SCROLL = booleanPreferencesKey("natural_scroll")
+        private val KEY_HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+        private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
     }
 }

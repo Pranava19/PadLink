@@ -2,82 +2,58 @@ package com.padlink.ui
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
+import android.view.InputDevice
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -93,66 +69,21 @@ import com.padlink.core.transport.TransportManager
 import com.padlink.core.transport.TransportMode
 import com.padlink.data.SettingsRepository
 import com.padlink.transport.bt.HidState
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.hypot
-import kotlinx.coroutines.Job
+import com.padlink.ui.theme.PadLinkColors
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val LEFT_BUTTON = 1
-private const val RIGHT_BUTTON = 2
-private const val TAP_TIMEOUT_MS = 250L
-private const val SCROLL_PX_PER_NOTCH = 28f
 private const val INTER_KEY_DELAY_MS = 15L
 private const val CURSOR_KEY_DELAY_MS = 25L
 
-private val BgColor = Color(0xFF121316)
-private val BarColor = Color(0xFF1C1E22)
-private val SurfaceColor = Color(0xFF181A1E)
-private val ScrollStripColor = Color(0xFF202329)
-private val PadColor = Color(0xFF23262D)
-private val PadPressedColor = Color(0xFF343944)
-private val ChipBg = Color(0xFF252830)
-private val ChipActiveBg = Color(0xFF2D4A66)
-private val ChipBorder = Color(0xFF343842)
-private val BorderColor = Color(0xFF2E323A)
-private val TextPrimary = Color(0xFFE8EAED)
-private val TextSecondary = Color(0xFF9AA0A6)
-private val AccentColor = Color(0xFF64B5F6)
-private val AccentText = Color(0xFF90CAF9)
-
-private val BannerGreenBg = Color(0xFF1B3A24)
-private val BannerGreenDot = Color(0xFF4CAF50)
-private val BannerOrangeBg = Color(0xFF3D2E14)
-private val BannerOrangeDot = Color(0xFFFFB74D)
-private val BannerRedBg = Color(0xFF3E1C1E)
-private val BannerRedDot = Color(0xFFEF5350)
-
-private val EXTRA_NAV_KEYS = listOf(
-    "Esc" to KeyMap.KEY_ESC,
-    "Tab" to KeyMap.KEY_TAB,
-    "Del" to KeyMap.KEY_DELETE,
-    "Home" to KeyMap.KEY_HOME,
-    "End" to KeyMap.KEY_END,
-    "PgUp" to KeyMap.KEY_PAGE_UP,
-    "PgDn" to KeyMap.KEY_PAGE_DOWN
-)
-
-private val EXTRA_FN_KEYS = listOf(
-    "F1" to KeyMap.KEY_F1,
-    "F2" to KeyMap.KEY_F2,
-    "F3" to KeyMap.KEY_F3,
-    "F4" to KeyMap.KEY_F4,
-    "F5" to KeyMap.KEY_F5,
-    "F6" to KeyMap.KEY_F6,
-    "F7" to KeyMap.KEY_F7,
-    "F8" to KeyMap.KEY_F8,
-    "F9" to KeyMap.KEY_F9,
-    "F10" to KeyMap.KEY_F10,
-    "F11" to KeyMap.KEY_F11,
-    "F12" to KeyMap.KEY_F12
-)
+private enum class PadLinkTab(val label: String) {
+    MOUSE("Mouse"),
+    KEYBOARD("Keyboard"),
+    GAMEPAD("Gamepad")
+}
 
 @Composable
 fun TrackpadScreen(
@@ -162,16 +93,9 @@ fun TrackpadScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    val longPressTimeoutMs = LocalViewConfiguration.current.longPressTimeoutMillis
     val haptic = LocalHapticFeedback.current
+    val hostView = LocalView.current
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val focusRequester = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     val connectionState by transportManager.state.collectAsStateWithLifecycle()
     val activeTransport by transportManager.activeTransport.collectAsStateWithLifecycle()
@@ -180,6 +104,9 @@ fun TrackpadScreen(
 
     val savedSensitivity by settingsRepository.sensitivity.collectAsStateWithLifecycle(
         initialValue = SettingsRepository.DEFAULT_SENSITIVITY
+    )
+    val savedScrollSpeed by settingsRepository.scrollSpeed.collectAsStateWithLifecycle(
+        initialValue = SettingsRepository.DEFAULT_SCROLL_SPEED
     )
     val savedTransportMode by settingsRepository.transportMode.collectAsStateWithLifecycle(
         initialValue = TransportMode.AUTO
@@ -190,16 +117,40 @@ fun TrackpadScreen(
     val savedDraftMode by settingsRepository.draftMode.collectAsStateWithLifecycle(
         initialValue = false
     )
+    val savedTapToClick by settingsRepository.tapToClick.collectAsStateWithLifecycle(
+        initialValue = true
+    )
+    val savedNaturalScroll by settingsRepository.naturalScroll.collectAsStateWithLifecycle(
+        initialValue = true
+    )
+    val savedHapticFeedback by settingsRepository.hapticFeedback.collectAsStateWithLifecycle(
+        initialValue = true
+    )
+    val savedKeepScreenOn by settingsRepository.keepScreenOn.collectAsStateWithLifecycle(
+        initialValue = true
+    )
 
-    var liveValue by remember { mutableStateOf(TextFieldValue("")) }
-    var previousText by remember { mutableStateOf("") }
-    var laptopCursorPos by remember { mutableIntStateOf(0) }
-    var activeModifiers by remember { mutableIntStateOf(0) }
-    var showExtraKeys by remember { mutableStateOf(false) }
+    // Deliver touchscreen ACTION_MOVE events immediately without waiting for display vsync.
+    DisposableEffect(hostView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                hostView.requestUnbufferedDispatch(InputDevice.SOURCE_TOUCHSCREEN)
+            } catch (_: Exception) {
+                // Ignore if OEM ROM rejects unbuffered dispatch.
+            }
+        }
+        onDispose { }
+    }
+
+    // Apply keep-screen-on preference to the host view.
+    DisposableEffect(hostView, savedKeepScreenOn) {
+        hostView.keepScreenOn = savedKeepScreenOn
+        onDispose { }
+    }
+
+    var activeTab by rememberSaveable { mutableStateOf(PadLinkTab.MOUSE) }
     var showDevicesDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var leftPressed by remember { mutableStateOf(false) }
-    var rightPressed by remember { mutableStateOf(false) }
 
     var pairedDevices by remember(transportManager, btHidState, showDevicesDialog) {
         mutableStateOf(transportManager.pairedDevices())
@@ -229,9 +180,8 @@ fun TrackpadScreen(
 
     val isConnected = connectionState is ConnectionState.Connected
     val currentConnected by rememberUpdatedState(isConnected)
-    val currentSensitivity by rememberUpdatedState(savedSensitivity)
 
-    // Strict FIFO queue for live-sync keystrokes with ~15 ms spacing.
+    // Shared FIFO queue for live-sync & shortcut keystrokes (15 ms typing / 25 ms cursor & backspace).
     val keyQueue = remember(transportManager) {
         Channel<Pair<KeyStroke, Int>>(Channel.UNLIMITED)
     }
@@ -239,7 +189,11 @@ fun TrackpadScreen(
     LaunchedEffect(keyQueue) {
         for ((stroke, mods) in keyQueue) {
             if (!currentConnected) continue
-            safeSend { transportManager.send(InputEvent.KeyTap(stroke.usage, mods)) }
+            try {
+                transportManager.send(InputEvent.KeyTap(stroke.usage, mods))
+            } catch (_: Exception) {
+                // Ignore send errors; transport surfaces state.
+            }
             val delayMs = when (stroke.usage) {
                 KeyMap.KEY_LEFT, KeyMap.KEY_RIGHT, KeyMap.KEY_BACKSPACE -> CURSOR_KEY_DELAY_MS
                 else -> INTER_KEY_DELAY_MS
@@ -274,52 +228,44 @@ fun TrackpadScreen(
         return
     }
 
-    // Auto-focus the live-sync text box on launch so the soft keyboard opens automatically.
-    LaunchedEffect(Unit) {
-        delay(150L)
-        try {
-            focusRequester.requestFocus()
-            keyboardController?.show()
-        } catch (_: Exception) {
-            // Ignore if window/keyboard controller is not ready yet.
-        }
-    }
-
-    val sendSpecialKey: (Int) -> Unit = { usage ->
-        val mods = activeModifiers
-        activeModifiers = 0
-        if (currentConnected) {
-            keyQueue.trySend(KeyStroke(usage, false) to mods)
-        }
-    }
-
-    val transportBadge = if (activeTransport == TransportMode.USB) "USB" else "BT"
     val isBtReady = activeTransport == TransportMode.BLUETOOTH &&
         connectionState is ConnectionState.Idle &&
         btHidState is HidState.Registered
 
-    val bannerBg = when {
-        connectionState is ConnectionState.Connected -> BannerGreenBg
-        connectionState is ConnectionState.Connecting || isBtReady -> BannerOrangeBg
-        else -> BannerRedBg
-    }
     val statusDotColor = when {
-        connectionState is ConnectionState.Connected -> BannerGreenDot
-        connectionState is ConnectionState.Connecting || isBtReady -> BannerOrangeDot
-        else -> BannerRedDot
-    }
-    val statusText = when (val s = connectionState) {
-        is ConnectionState.Connected -> "[$transportBadge] ${s.label}"
-        ConnectionState.Connecting -> "[$transportBadge] Connecting"
-        ConnectionState.Idle -> if (isBtReady) "[$transportBadge] Ready" else "[$transportBadge] Idle"
-        is ConnectionState.Unavailable -> "[$transportBadge] ${s.reason}"
+        connectionState is ConnectionState.Connected && activeTransport == TransportMode.USB ->
+            PadLinkColors.StatusUsbEmerald
+        connectionState is ConnectionState.Connected ->
+            PadLinkColors.StatusBtCyan
+        connectionState is ConnectionState.Connecting || isBtReady ->
+            PadLinkColors.StatusAmber
+        else ->
+            PadLinkColors.StatusSlate
     }
 
-    val compactPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+    val statusLabel = when (connectionState) {
+        is ConnectionState.Connected ->
+            if (activeTransport == TransportMode.USB) "USB" else "BT"
+        ConnectionState.Connecting ->
+            if (activeTransport == TransportMode.USB) "USB…" else "BT…"
+        ConnectionState.Idle ->
+            if (isBtReady) "BT Ready" else "Offline"
+        is ConnectionState.Unavailable ->
+            "Offline"
+    }
+
+    val subtleHaptic = {
+        if (savedHapticFeedback) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val fullScreenGamepad = activeTab == PadLinkTab.GAMEPAD && isLandscape
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = BgColor
+        containerColor = PadLinkColors.BgGraphite
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -327,804 +273,441 @@ fun TrackpadScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            // 1. Compact Top Status Strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(bannerBg)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(statusDotColor)
-                )
-                Text(
-                    text = statusText,
-                    color = TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(
-                    onClick = {
-                        if (isImeVisible) {
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        } else {
-                            try {
-                                focusRequester.requestFocus()
-                                keyboardController?.show()
-                            } catch (_: Exception) {
-                                // Ignore keyboard show errors.
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                    contentPadding = compactPadding,
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text(
-                        text = if (isImeVisible) "Hide KB" else "Show KB",
-                        fontSize = 11.sp
-                    )
-                }
-                OutlinedButton(
-                    onClick = { showDevicesDialog = true },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                    contentPadding = compactPadding,
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text(text = "Devices", fontSize = 11.sp)
-                }
-                OutlinedButton(
-                    onClick = { showSettings = true },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                    contentPadding = compactPadding,
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text(text = "Settings", fontSize = 11.sp)
-                }
-            }
-
-            HorizontalDivider(color = BorderColor, thickness = 1.dp)
-
-            // 2. Top Editable Live-Sync Text Box (no manual Send button)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(BarColor)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                OutlinedTextField(
-                    value = liveValue,
-                    onValueChange = { newValue ->
-                        liveValue = newValue
-
-                        val oldText = previousText
-                        val newText = newValue.text
-                        if (newText == oldText) return@OutlinedTextField
-
-                        val prefixLen = commonPrefixLen(oldText, newText)
-                        val maxSuffix = minOf(oldText.length, newText.length) - prefixLen
-                        val suffixLen = commonSuffixLen(oldText, newText, maxSuffix)
-
-                        val deletedCount = oldText.length - prefixLen - suffixLen
-                        val insertedSlice = newText.substring(prefixLen, newText.length - suffixLen)
-
-                        previousText = newText
-
-                        if (currentConnected && (deletedCount > 0 || insertedSlice.isNotEmpty())) {
-                            // Move laptop cursor directly from laptopCursorPos to deleteEndPos (no bounce back).
-                            val deleteEndPos = prefixLen + deletedCount
-                            val moveDelta = deleteEndPos - laptopCursorPos
-                            if (moveDelta > 0) {
-                                repeat(moveDelta) {
-                                    keyQueue.trySend(KeyStroke(KeyMap.KEY_RIGHT, false) to 0)
-                                }
-                            } else if (moveDelta < 0) {
-                                repeat(-moveDelta) {
-                                    keyQueue.trySend(KeyStroke(KeyMap.KEY_LEFT, false) to 0)
-                                }
-                            }
-
-                            // Delete removed characters.
-                            repeat(deletedCount) {
-                                keyQueue.trySend(KeyStroke(KeyMap.KEY_BACKSPACE, false) to 0)
-                            }
-
-                            // Insert added characters.
-                            var extraMods = activeModifiers
-                            for (ch in insertedSlice) {
-                                val stroke = if (ch == '\n' || ch == '\r') {
-                                    KeyStroke(KeyMap.KEY_ENTER, false)
-                                } else {
-                                    KeyMap.charToStroke(ch) ?: continue
-                                }
-                                val mods = (if (stroke.shift) KeyMap.MOD_LSHIFT else 0) or extraMods
-                                if (extraMods != 0) {
-                                    extraMods = 0
-                                    activeModifiers = 0
-                                }
-                                keyQueue.trySend(stroke to mods)
-                            }
-
-                            laptopCursorPos = prefixLen + insertedSlice.length
-                        } else {
-                            laptopCursorPos = prefixLen + insertedSlice.length
-                        }
-                    },
-                    singleLine = false,
-                    maxLines = 2,
-                    placeholder = {
-                        Text(
-                            text = if (isConnected) "Type here to live-sync..." else "Connect to type",
-                            color = TextSecondary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    trailingIcon = if (liveValue.text.isNotEmpty()) {
-                        {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        previousText = ""
-                                        laptopCursorPos = 0
-                                        liveValue = TextFieldValue("")
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "×",
-                                    color = TextSecondary,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    visualTransformation = VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        autoCorrectEnabled = false
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedBorderColor = AccentColor,
-                        unfocusedBorderColor = BorderColor,
-                        cursorColor = AccentColor,
-                        focusedContainerColor = SurfaceColor,
-                        unfocusedContainerColor = SurfaceColor
-                    ),
+            if (!fullScreenGamepad) {
+                // Shared Top Action Bar
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                )
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Live connection pill (opens Devices sheet)
+                    Row(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .background(PadLinkColors.SurfaceMatte)
+                            .border(1.dp, PadLinkColors.HairlineBorder, CircleShape)
+                            .clickable {
+                                subtleHaptic()
+                                showDevicesDialog = true
+                            }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                        Text(
+                            text = statusLabel,
+                            color = PadLinkColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+
+                    // Subtle center page title / USB low-latency badge
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (activeTransport == TransportMode.USB && isConnected) {
+                                "USB · Low Latency"
+                            } else {
+                                activeTab.label
+                            },
+                            color = PadLinkColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+
+                    // Quick Reconnect button
+                    ChromeIconButton(
+                        size = 44.dp,
+                        onClick = {
+                            subtleHaptic()
+                            if (activeTransport == TransportMode.USB) {
+                                transportManager.reconnectUsb()
+                            } else {
+                                transportManager.reconnectBt()
+                            }
+                        }
+                    ) { tint -> ReconnectVectorIcon(tint) }
+
+                    // Devices & Settings button
+                    ChromeIconButton(
+                        size = 44.dp,
+                        onClick = {
+                            subtleHaptic()
+                            showDevicesDialog = true
+                        }
+                    ) { tint -> GearVectorIcon(tint) }
+
+                    // Keep Screen On toggle button
+                    ChromeIconButton(
+                        size = 44.dp,
+                        active = savedKeepScreenOn,
+                        onClick = {
+                            subtleHaptic()
+                            scope.launch { settingsRepository.setKeepScreenOn(!savedKeepScreenOn) }
+                        }
+                    ) { tint -> SunVectorIcon(tint) }
+                }
             }
 
-            HorizontalDivider(color = BorderColor, thickness = 1.dp)
-
-            // 3. Full Trackpad Region
-            Row(
+            // Active page content
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceColor)
-                        .border(1.dp, BorderColor, RoundedCornerShape(14.dp))
-                        .pointerInput(transportManager, touchSlop, longPressTimeoutMs) {
-                            awaitEachGesture {
-                                val firstDown = awaitFirstDown(requireUnconsumed = false)
-                                val gestureStartMs = firstDown.uptimeMillis
-                                var lastUptimeMs = firstDown.uptimeMillis
-                                var maxPointers = 1
-                                var totalMove = 0f
-                                var hasMoved = false
-                                var isScrolling = false
-                                var remX = 0f
-                                var remY = 0f
-                                var remScroll = 0f
-                                val prevPositions = mutableMapOf<PointerId, Offset>(
-                                    firstDown.id to firstDown.position
-                                )
+                when (activeTab) {
+                    PadLinkTab.MOUSE -> MouseScreen(
+                        transportManager = transportManager,
+                        activeTransport = activeTransport,
+                        isConnected = isConnected,
+                        sensitivity = savedSensitivity,
+                        scrollSpeed = savedScrollSpeed,
+                        tapToClick = savedTapToClick,
+                        naturalScroll = savedNaturalScroll,
+                        hapticEnabled = savedHapticFeedback,
+                        onSelectSensitivity = { value ->
+                            scope.launch { settingsRepository.setSensitivity(value) }
+                        }
+                    )
 
-                                val gestureEnded = AtomicBoolean(false)
-                                val dragActive = AtomicBoolean(false)
-                                var longPressJob: Job? = scope.launch {
-                                    delay(longPressTimeoutMs)
-                                    if (!gestureEnded.get() &&
-                                        !hasMoved &&
-                                        maxPointers == 1 &&
-                                        currentConnected &&
-                                        dragActive.compareAndSet(false, true)
-                                    ) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        safeSend {
-                                            transportManager.send(
-                                                InputEvent.MouseButton(LEFT_BUTTON, true)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                try {
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        lastUptimeMs = event.changes
-                                            .maxOfOrNull { it.uptimeMillis }
-                                            ?: lastUptimeMs
-                                        val pressed = event.changes.filter { it.pressed }
-                                        if (pressed.size > maxPointers) {
-                                            maxPointers = pressed.size
-                                            if (maxPointers > 1) {
-                                                longPressJob?.cancel()
-                                                longPressJob = null
-                                            }
-                                        }
-
-                                        when {
-                                            pressed.size == 1 -> {
-                                                val change = pressed[0]
-                                                val prev = prevPositions[change.id]
-                                                if (prev != null && maxPointers == 1) {
-                                                    val dx = change.position.x - prev.x
-                                                    val dy = change.position.y - prev.y
-                                                    totalMove += hypot(dx, dy)
-                                                    if (totalMove > touchSlop) {
-                                                        hasMoved = true
-                                                        if (!dragActive.get()) {
-                                                            longPressJob?.cancel()
-                                                            longPressJob = null
-                                                        }
-                                                    }
-                                                    if (hasMoved &&
-                                                        currentConnected &&
-                                                        (dx != 0f || dy != 0f)
-                                                    ) {
-                                                        val scale = currentSensitivity
-                                                        remX += dx * scale
-                                                        remY += dy * scale
-                                                        val intDx = remX.toInt()
-                                                        val intDy = remY.toInt()
-                                                        if (intDx != 0 || intDy != 0) {
-                                                            remX -= intDx
-                                                            remY -= intDy
-                                                            safeSend {
-                                                                transportManager.send(
-                                                                    InputEvent.MouseMove(
-                                                                        intDx,
-                                                                        intDy
-                                                                    )
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                change.consume()
-                                            }
-
-                                            pressed.size >= 2 -> {
-                                                var sumDx = 0f
-                                                var sumDy = 0f
-                                                var count = 0
-                                                for (change in pressed) {
-                                                    val prev = prevPositions[change.id]
-                                                    if (prev != null) {
-                                                        sumDx += change.position.x - prev.x
-                                                        sumDy += change.position.y - prev.y
-                                                        count++
-                                                    }
-                                                    change.consume()
-                                                }
-                                                if (count > 0) {
-                                                    val avgDx = sumDx / count
-                                                    val avgDy = sumDy / count
-                                                    totalMove += hypot(avgDx, avgDy)
-                                                    if (totalMove > touchSlop) {
-                                                        isScrolling = true
-                                                    }
-                                                    if (isScrolling &&
-                                                        currentConnected &&
-                                                        avgDy != 0f
-                                                    ) {
-                                                        // Natural scrolling: drag up -> negative wheel (scroll down)
-                                                        remScroll += avgDy / SCROLL_PX_PER_NOTCH
-                                                        val notch = remScroll.toInt()
-                                                        if (notch != 0) {
-                                                            remScroll -= notch
-                                                            safeSend {
-                                                                transportManager.send(
-                                                                    InputEvent.Scroll(notch)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        prevPositions.clear()
-                                        for (change in pressed) {
-                                            prevPositions[change.id] = change.position
-                                        }
-                                    } while (pressed.isNotEmpty())
-                                } finally {
-                                    gestureEnded.set(true)
-                                    longPressJob?.cancel()
-                                    if (dragActive.compareAndSet(true, false)) {
-                                        safeSend {
-                                            transportManager.send(
-                                                InputEvent.MouseButton(LEFT_BUTTON, false)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                val durationMs = lastUptimeMs - gestureStartMs
-                                if (currentConnected &&
-                                    durationMs <= TAP_TIMEOUT_MS &&
-                                    totalMove <= touchSlop
-                                ) {
-                                    when {
-                                        maxPointers == 1 && !hasMoved -> {
-                                            safeSend {
-                                                transportManager.send(
-                                                    InputEvent.MouseButton(LEFT_BUTTON, true)
-                                                )
-                                                transportManager.send(
-                                                    InputEvent.MouseButton(LEFT_BUTTON, false)
-                                                )
-                                            }
-                                        }
-
-                                        maxPointers == 2 && !isScrolling -> {
-                                            safeSend {
-                                                transportManager.send(
-                                                    InputEvent.MouseButton(RIGHT_BUTTON, true)
-                                                )
-                                                transportManager.send(
-                                                    InputEvent.MouseButton(RIGHT_BUTTON, false)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    PadLinkTab.KEYBOARD -> KeyboardScreen(
+                        isConnected = isConnected,
+                        defaultDraftMode = savedDraftMode,
+                        hapticEnabled = savedHapticFeedback,
+                        customQuickKeys = savedQuickKeys,
+                        onQuickKeysChange = { keys ->
+                            scope.launch { settingsRepository.setQuickKeys(keys) }
                         },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (isConnected) {
-                            "Drag to move · Tap left-click · 2-finger tap right-click\n2-finger drag to scroll · Long-press to drag"
-                        } else {
-                            "Not connected — open Devices to pair BT or USB"
-                        },
-                        color = TextSecondary.copy(alpha = 0.48f),
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        onEnqueueKey = { stroke, mods ->
+                            keyQueue.trySend(stroke to mods)
+                        }
+                    )
+
+                    PadLinkTab.GAMEPAD -> GamepadScreen(
+                        transportManager = transportManager,
+                        isConnected = isConnected,
+                        sensitivity = savedSensitivity,
+                        hapticEnabled = savedHapticFeedback,
+                        statusDotColor = statusDotColor,
+                        statusLabel = statusLabel,
+                        onExitGamepad = {
+                            subtleHaptic()
+                            activeTab = PadLinkTab.MOUSE
+                        }
                     )
                 }
-
-                // Slim vertical scroll strip along the right edge (42 dp)
-                Box(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ScrollStripColor)
-                        .border(1.dp, BorderColor, RoundedCornerShape(14.dp))
-                        .pointerInput(transportManager) {
-                            awaitEachGesture {
-                                val firstDown = awaitFirstDown(requireUnconsumed = false)
-                                val pointerId = firstDown.id
-                                var prevY = firstDown.position.y
-                                var remScroll = 0f
-
-                                do {
-                                    val event = awaitPointerEvent()
-                                    val pressed = event.changes.filter { it.pressed }
-                                    val active = pressed.firstOrNull { it.id == pointerId }
-                                        ?: pressed.firstOrNull()
-                                    if (active != null) {
-                                        val dy = active.position.y - prevY
-                                        prevY = active.position.y
-                                        if (currentConnected && dy != 0f) {
-                                            // Natural scrolling: drag up -> negative wheel (scroll down)
-                                            remScroll += dy / SCROLL_PX_PER_NOTCH
-                                            val notch = remScroll.toInt()
-                                            if (notch != 0) {
-                                                remScroll -= notch
-                                                safeSend {
-                                                    transportManager.send(InputEvent.Scroll(notch))
-                                                }
-                                            }
-                                        }
-                                        active.consume()
-                                    }
-                                } while (pressed.isNotEmpty())
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        repeat(6) {
-                            Box(
-                                modifier = Modifier
-                                    .width(14.dp)
-                                    .height(2.dp)
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(BorderColor)
-                            )
-                        }
-                    }
-                }
             }
 
-            // 4. Left / Right Click Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MouseButtonPad(
-                    label = "Left Click",
-                    pressed = leftPressed,
-                    buttonBit = LEFT_BUTTON,
-                    isConnected = currentConnected,
-                    onSendEvent = { transportManager.send(it) },
-                    onPressedChange = { leftPressed = it },
-                    modifier = Modifier.weight(1f)
-                )
-                MouseButtonPad(
-                    label = "Right Click",
-                    pressed = rightPressed,
-                    buttonBit = RIGHT_BUTTON,
-                    isConnected = currentConnected,
-                    onSendEvent = { transportManager.send(it) },
-                    onPressedChange = { rightPressed = it },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            if (!fullScreenGamepad) {
+                HorizontalDivider(color = PadLinkColors.HairlineBorder, thickness = 1.dp)
 
-            HorizontalDivider(color = BorderColor, thickness = 1.dp)
-
-            // 5. Modifiers + Arrows Bar (always visible directly below Left / Right click)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(BarColor)
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+                // Shared Bottom Navigation Bar (3 tabs: Mouse | Keyboard | Gamepad)
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KeyChip(
-                        label = "Shift",
-                        active = (activeModifiers and KeyMap.MOD_LSHIFT) != 0,
-                        onClick = { activeModifiers = activeModifiers xor KeyMap.MOD_LSHIFT }
-                    )
-                    KeyChip(
-                        label = "Alt",
-                        active = (activeModifiers and KeyMap.MOD_LALT) != 0,
-                        onClick = { activeModifiers = activeModifiers xor KeyMap.MOD_LALT }
-                    )
-                    KeyChip(
-                        label = "Win",
-                        active = (activeModifiers and KeyMap.MOD_LMETA) != 0,
-                        onClick = { activeModifiers = activeModifiers xor KeyMap.MOD_LMETA }
-                    )
-                    KeyChip(
-                        label = "Ctrl",
-                        active = (activeModifiers and KeyMap.MOD_LCTRL) != 0,
-                        onClick = { activeModifiers = activeModifiers xor KeyMap.MOD_LCTRL }
-                    )
-                    KeyChip(label = "←", onClick = { sendSpecialKey(KeyMap.KEY_LEFT) })
-                    KeyChip(label = "↑", onClick = { sendSpecialKey(KeyMap.KEY_UP) })
-                    KeyChip(label = "↓", onClick = { sendSpecialKey(KeyMap.KEY_DOWN) })
-                    KeyChip(label = "→", onClick = { sendSpecialKey(KeyMap.KEY_RIGHT) })
-                }
-
-                // More / Extra Keys drawer toggle button
-                KeyChip(
-                    label = if (showExtraKeys) "▴" else "▾",
-                    active = showExtraKeys,
-                    onClick = { showExtraKeys = !showExtraKeys }
-                )
-            }
-
-            // 6. Collapsible Extra Keys Drawer (hidden by default)
-            if (showExtraKeys) {
-                HorizontalDivider(color = BorderColor, thickness = 1.dp)
-                Column(
-                    modifier = Modifier
                         .fillMaxWidth()
-                        .background(SurfaceColor)
-                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                        .height(62.dp)
+                        .background(PadLinkColors.SurfaceMatte)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        EXTRA_NAV_KEYS.forEach { (label, usage) ->
-                            KeyChip(label = label, onClick = { sendSpecialKey(usage) })
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        EXTRA_FN_KEYS.forEach { (label, usage) ->
-                            KeyChip(label = label, onClick = { sendSpecialKey(usage) })
-                        }
-                    }
+                    BottomNavTab(
+                        label = PadLinkTab.MOUSE.label,
+                        selected = activeTab == PadLinkTab.MOUSE,
+                        compact = false,
+                        onClick = {
+                            subtleHaptic()
+                            activeTab = PadLinkTab.MOUSE
+                        },
+                        icon = { tint -> MouseTabIcon(tint) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    BottomNavTab(
+                        label = PadLinkTab.KEYBOARD.label,
+                        selected = activeTab == PadLinkTab.KEYBOARD,
+                        compact = false,
+                        onClick = {
+                            subtleHaptic()
+                            activeTab = PadLinkTab.KEYBOARD
+                        },
+                        icon = { tint -> KeyboardTabIcon(tint) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    BottomNavTab(
+                        label = PadLinkTab.GAMEPAD.label,
+                        selected = activeTab == PadLinkTab.GAMEPAD,
+                        compact = false,
+                        onClick = {
+                            subtleHaptic()
+                            activeTab = PadLinkTab.GAMEPAD
+                        },
+                        icon = { tint -> GamepadTabIcon(tint) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
     }
 
     if (showDevicesDialog) {
-        val btSummary = when (val bt = btHidState) {
-            is HidState.Unavailable -> "Unavailable: ${bt.reason}"
-            HidState.Idle -> "Idle (initializing)"
-            HidState.Registered -> "Ready (registered — pair or connect laptop)"
-            is HidState.Connecting -> "Connecting: ${safeDeviceLabel(bt.device)}"
-            is HidState.Connected -> "Connected: ${safeDeviceLabel(bt.device)}"
-        }
-        val usbSummary = when (val u = usbState) {
-            is ConnectionState.Connected -> "Connected (${u.label})"
-            ConnectionState.Connecting -> "Connecting"
-            ConnectionState.Idle -> "Idle"
-            is ConnectionState.Unavailable -> "Unavailable: ${u.reason}"
-        }
-
-        AlertDialog(
-            onDismissRequest = { showDevicesDialog = false },
-            containerColor = BarColor,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = { Text("Devices") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        DevicesSheet(
+            activeTransport = activeTransport,
+            btHidState = btHidState,
+            usbState = usbState,
+            pairedDevices = pairedDevices,
+            sensitivity = savedSensitivity,
+            scrollSpeed = savedScrollSpeed,
+            tapToClick = savedTapToClick,
+            naturalScroll = savedNaturalScroll,
+            hapticFeedback = savedHapticFeedback,
+            onDiscoverable = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.BLUETOOTH_ADVERTISE
+                    ) != PackageManager.PERMISSION_GRANTED
                 ) {
-                    Text(
-                        text = "Bluetooth",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
-                    )
-                    Text(text = btSummary, fontSize = 12.sp)
-                    if (btHidState is HidState.Unavailable) {
-                        Text(
-                            text = "Bluetooth mode unavailable. USB mode will be used.",
-                            fontSize = 12.sp,
-                            color = AccentColor
-                        )
-                    }
-
-                    Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.BLUETOOTH_ADVERTISE
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                advertisePermissionLauncher.launch(
-                                    Manifest.permission.BLUETOOTH_ADVERTISE
-                                )
-                            } else {
-                                launchDiscoverable(discoverableLauncher::launch)
-                            }
-                        }
-                    ) {
-                        Text("Make discoverable")
-                    }
-
-                    if (btHidState is HidState.Connected || btHidState is HidState.Connecting) {
-                        OutlinedButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { transportManager.disconnectBt() }
-                        ) {
-                            Text("Disconnect Bluetooth")
-                        }
-                    }
-
-                    Text(
-                        text = "Paired devices",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
-                    )
-
-                    if (pairedDevices.isEmpty()) {
-                        Text(text = "No paired devices found.", fontSize = 12.sp)
-                    } else {
-                        pairedDevices.forEach { device ->
-                            OutlinedButton(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = TextPrimary
-                                ),
-                                onClick = {
-                                    transportManager.connectBt(device)
-                                    showDevicesDialog = false
-                                }
-                            ) {
-                                Text(
-                                    text = safeDeviceLabel(device),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = BorderColor)
-
-                    Text(
-                        text = "USB (adb reverse tcp:5555 tcp:5555)",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary
-                    )
-                    Text(text = usbSummary, fontSize = 12.sp)
-                    OutlinedButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { transportManager.reconnectUsb() }
-                    ) {
-                        Text("Reconnect USB", color = TextPrimary)
-                    }
+                    advertisePermissionLauncher.launch(Manifest.permission.BLUETOOTH_ADVERTISE)
+                } else {
+                    launchDiscoverable(discoverableLauncher::launch)
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showDevicesDialog = false }) {
-                    Text("Close", color = AccentColor)
-                }
-            }
+            onConnectBt = { device ->
+                transportManager.connectBt(device)
+                showDevicesDialog = false
+            },
+            onDisconnectBt = { transportManager.disconnectBt() },
+            onReconnectUsb = { transportManager.reconnectUsb() },
+            onSensitivityChange = { value ->
+                scope.launch { settingsRepository.setSensitivity(value) }
+            },
+            onScrollSpeedChange = { value ->
+                scope.launch { settingsRepository.setScrollSpeed(value) }
+            },
+            onTapToClickChange = { enabled ->
+                scope.launch { settingsRepository.setTapToClick(enabled) }
+            },
+            onNaturalScrollChange = { enabled ->
+                scope.launch { settingsRepository.setNaturalScroll(enabled) }
+            },
+            onHapticFeedbackChange = { enabled ->
+                scope.launch { settingsRepository.setHapticFeedback(enabled) }
+            },
+            onOpenAdvancedSettings = {
+                showDevicesDialog = false
+                showSettings = true
+            },
+            onDismiss = { showDevicesDialog = false }
         )
     }
 }
 
 @Composable
-private fun KeyChip(
-    label: String,
+private fun ChromeIconButton(
+    size: androidx.compose.ui.unit.Dp = 44.dp,
     active: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
 ) {
-    val bg = if (active) ChipActiveBg else ChipBg
-    val border = if (active) AccentColor else ChipBorder
-    val textColor = if (active) AccentText else TextPrimary
+    val bg = if (active) PadLinkColors.KeycapActiveBg else PadLinkColors.SurfaceMatte
+    val border = if (active) PadLinkColors.StatusAmber.copy(alpha = 0.7f) else PadLinkColors.HairlineBorder
+    val tint = if (active) PadLinkColors.StatusAmber else PadLinkColors.TextPrimary
 
     Box(
         modifier = Modifier
-            .height(32.dp)
-            .widthIn(min = 34.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .size(size)
+            .clip(RoundedCornerShape(if (size < 38.dp) 9.dp else 12.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(7.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .border(1.dp, border, RoundedCornerShape(if (size < 38.dp) 9.dp else 12.dp))
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            color = textColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
+        icon(tint)
+    }
+}
+
+@Composable
+private fun BottomNavTab(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val bg = if (selected) PadLinkColors.KeycapActiveBg else Color.Transparent
+    val border = if (selected) PadLinkColors.StatusBtCyan.copy(alpha = 0.5f) else Color.Transparent
+    val tint = if (selected) PadLinkColors.StatusBtCyan else PadLinkColors.TextSecondary
+
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(if (compact) 8.dp else 12.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(if (compact) 8.dp else 12.dp))
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        icon(tint)
+        if (!compact) {
+            Text(
+                text = label,
+                color = tint,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MouseTabIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(16.dp)) {
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(size.width * 0.2f, size.height * 0.08f),
+            size = Size(size.width * 0.6f, size.height * 0.84f),
+            cornerRadius = CornerRadius(size.width * 0.3f, size.width * 0.3f),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.5f, size.height * 0.25f),
+            end = Offset(size.width * 0.5f, size.height * 0.45f),
+            strokeWidth = 1.6.dp.toPx(),
+            cap = StrokeCap.Round
         )
     }
 }
 
 @Composable
-private fun MouseButtonPad(
-    label: String,
-    pressed: Boolean,
-    buttonBit: Int,
-    isConnected: Boolean,
-    onSendEvent: (InputEvent) -> Unit,
-    onPressedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val currentConnected by rememberUpdatedState(isConnected)
-    val currentSendEvent by rememberUpdatedState(onSendEvent)
-
-    Box(
-        modifier = modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (pressed) PadPressedColor else PadColor)
-            .border(1.dp, BorderColor, RoundedCornerShape(10.dp))
-            .pointerInput(buttonBit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    onPressedChange(true)
-                    if (currentConnected) {
-                        safeSend { currentSendEvent(InputEvent.MouseButton(buttonBit, true)) }
-                    }
-                    try {
-                        waitForUpOrCancellation()
-                    } finally {
-                        onPressedChange(false)
-                        if (currentConnected) {
-                            safeSend { currentSendEvent(InputEvent.MouseButton(buttonBit, false)) }
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
+private fun KeyboardTabIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(size.width * 0.06f, size.height * 0.2f),
+            size = Size(size.width * 0.88f, size.height * 0.6f),
+            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+        val dotY = size.height * 0.41f
+        for (i in 0..3) {
+            val x = size.width * (0.24f + i * 0.17f)
+            drawCircle(color = tint, radius = 1.dp.toPx(), center = Offset(x, dotY))
+        }
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.28f, size.height * 0.6f),
+            end = Offset(size.width * 0.72f, size.height * 0.6f),
+            strokeWidth = 1.6.dp.toPx(),
+            cap = StrokeCap.Round
         )
     }
 }
 
-private fun commonPrefixLen(a: String, b: String): Int {
-    val max = minOf(a.length, b.length)
-    var i = 0
-    while (i < max && a[i] == b[i]) {
-        i++
+@Composable
+private fun GamepadTabIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(size.width * 0.06f, size.height * 0.24f),
+            size = Size(size.width * 0.88f, size.height * 0.54f),
+            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+        // Left D-pad cross
+        val cx = size.width * 0.30f
+        val cy = size.height * 0.51f
+        val arm = 2.6.dp.toPx()
+        drawLine(tint, Offset(cx - arm, cy), Offset(cx + arm, cy), 1.5.dp.toPx(), StrokeCap.Round)
+        drawLine(tint, Offset(cx, cy - arm), Offset(cx, cy + arm), 1.5.dp.toPx(), StrokeCap.Round)
+        // Right action dots
+        drawCircle(tint, 1.2.dp.toPx(), Offset(size.width * 0.66f, size.height * 0.44f))
+        drawCircle(tint, 1.2.dp.toPx(), Offset(size.width * 0.76f, size.height * 0.57f))
     }
-    return i
 }
 
-private fun commonSuffixLen(a: String, b: String, maxLen: Int): Int {
-    var i = 0
-    while (i < maxLen && a[a.length - 1 - i] == b[b.length - 1 - i]) {
-        i++
+@Composable
+private fun ReconnectVectorIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val stroke = 1.7.dp.toPx()
+        val pad = 2.dp.toPx()
+        drawArc(
+            color = tint,
+            startAngle = -55f,
+            sweepAngle = 290f,
+            useCenter = false,
+            topLeft = Offset(pad, pad),
+            size = Size(size.width - pad * 2, size.height - pad * 2),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        val tipX = size.width * 0.79f
+        val tipY = size.height * 0.22f
+        drawLine(tint, Offset(tipX, tipY), Offset(tipX - 4.dp.toPx(), tipY), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(tipX, tipY), Offset(tipX, tipY - 4.dp.toPx()), stroke, StrokeCap.Round)
     }
-    return i
 }
 
-private inline fun safeSend(block: () -> Unit) {
-    try {
-        block()
-    } catch (_: Exception) {
-        // Never crash on touch-dispatch input send errors.
+@Composable
+private fun GearVectorIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val rOuter = size.minDimension * 0.44f
+        val rInner = size.minDimension * 0.28f
+        val stroke = 1.7.dp.toPx()
+        drawCircle(color = tint, radius = rInner * 0.85f, center = c, style = Stroke(width = stroke))
+        for (i in 0 until 6) {
+            val angleRad = Math.toRadians((i * 60).toDouble())
+            val start = Offset(
+                c.x + (rInner * cos(angleRad)).toFloat(),
+                c.y + (rInner * sin(angleRad)).toFloat()
+            )
+            val end = Offset(
+                c.x + (rOuter * cos(angleRad)).toFloat(),
+                c.y + (rOuter * sin(angleRad)).toFloat()
+            )
+            drawLine(tint, start, end, stroke, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun SunVectorIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val stroke = 1.6.dp.toPx()
+        drawCircle(color = tint, radius = size.minDimension * 0.21f, center = c, style = Stroke(width = stroke))
+        val rIn = size.minDimension * 0.34f
+        val rOut = size.minDimension * 0.46f
+        for (i in 0 until 8) {
+            val angleRad = Math.toRadians((i * 45).toDouble())
+            val start = Offset(
+                c.x + (rIn * cos(angleRad)).toFloat(),
+                c.y + (rIn * sin(angleRad)).toFloat()
+            )
+            val end = Offset(
+                c.x + (rOut * cos(angleRad)).toFloat(),
+                c.y + (rOut * sin(angleRad)).toFloat()
+            )
+            drawLine(tint, start, end, stroke, StrokeCap.Round)
+        }
     }
 }
 
@@ -1136,16 +719,5 @@ private fun launchDiscoverable(launch: (Intent) -> Unit) {
         launch(intent)
     } catch (_: Exception) {
         // Ignore if system refuses the discoverable prompt.
-    }
-}
-
-private fun safeDeviceLabel(device: BluetoothDevice): String {
-    return try {
-        val name = device.name
-        if (!name.isNullOrBlank()) "$name (${device.address})" else device.address
-    } catch (_: SecurityException) {
-        "Bluetooth device"
-    } catch (_: Exception) {
-        "Bluetooth device"
     }
 }

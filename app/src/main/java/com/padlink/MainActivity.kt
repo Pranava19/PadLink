@@ -26,17 +26,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import com.padlink.service.PadLinkService
+import com.padlink.transport.usb.UsbAttachReceiver
 import com.padlink.ui.TrackpadScreen
 
 class MainActivity : ComponentActivity() {
     private var boundService by mutableStateOf<PadLinkService?>(null)
     private var isBound = false
+    private var pendingAutoConnectUsb = false
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val localService = (service as? PadLinkService.LocalBinder)?.getService()
             boundService = localService
             localService?.transportManager?.reconnectBt()
+            if (pendingAutoConnectUsb) {
+                pendingAutoConnectUsb = false
+                localService?.transportManager?.reconnectUsb()
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -53,6 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleAutoConnectIntent(intent)
 
         if (savedInstanceState == null) {
             requestRuntimePermissionsAndStart()
@@ -80,6 +87,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutoConnectIntent(intent)
     }
 
     override fun onStart() {
@@ -130,6 +143,18 @@ class MainActivity : ComponentActivity() {
             permissionLauncher.launch(needed.toTypedArray())
         } else {
             startPadLinkService()
+        }
+    }
+
+    private fun handleAutoConnectIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UsbAttachReceiver.EXTRA_AUTO_CONNECT_USB, false) == true) {
+            intent.removeExtra(UsbAttachReceiver.EXTRA_AUTO_CONNECT_USB)
+            val service = boundService
+            if (service != null) {
+                service.transportManager.reconnectUsb()
+            } else {
+                pendingAutoConnectUsb = true
+            }
         }
     }
 
