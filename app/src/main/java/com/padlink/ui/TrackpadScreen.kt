@@ -144,7 +144,6 @@ fun TrackpadScreen(
 
     val savedSensitivity by settingsRepository.sensitivity.collectAsStateWithLifecycle(SettingsRepository.DEFAULT_SENSITIVITY)
     val savedScrollSpeed by settingsRepository.scrollSpeed.collectAsStateWithLifecycle(SettingsRepository.DEFAULT_SCROLL_SPEED)
-    val savedQuickKeys by settingsRepository.quickKeys.collectAsStateWithLifecycle(SettingsRepository.DEFAULT_QUICK_KEYS)
     val savedDraftMode by settingsRepository.draftMode.collectAsStateWithLifecycle(false)
     val savedTapToClick by settingsRepository.tapToClick.collectAsStateWithLifecycle(true)
     val savedNaturalScroll by settingsRepository.naturalScroll.collectAsStateWithLifecycle(true)
@@ -175,9 +174,6 @@ fun TrackpadScreen(
 
     var showDevicesDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var showMediaBar by remember { mutableStateOf(false) }
-    var showNumpad by remember { mutableStateOf(false) }
-    var showCustomizeKeys by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
 
     LaunchedEffect(savedOnboardingCompleted) {
@@ -293,6 +289,7 @@ fun TrackpadScreen(
             threeFingerTapAction = savedThreeFingerAction,
             tapHaptics = savedHapticFeedback,
             scrollTickHaptics = savedScrollTickHaptics,
+            keepScreenOn = savedKeepScreenOn,
             draftMode = savedDraftMode,
             onOsModeChange = { scope.launch { settingsRepository.setOsMode(it) } },
             onSensitivityChange = { scope.launch { settingsRepository.setSensitivity(it) } },
@@ -302,6 +299,7 @@ fun TrackpadScreen(
             onThreeFingerTapActionChange = { scope.launch { settingsRepository.setThreeFingerTapAction(it) } },
             onTapHapticsChange = { scope.launch { settingsRepository.setHapticFeedback(it) } },
             onScrollTickHapticsChange = { scope.launch { settingsRepository.setScrollTickHaptics(it) } },
+            onKeepScreenOnChange = { scope.launch { settingsRepository.setKeepScreenOn(it) } },
             onDraftModeChange = {
                 draftMode = it
                 scope.launch { settingsRepository.setDraftMode(it) }
@@ -341,15 +339,6 @@ fun TrackpadScreen(
             rippleProgress.snapTo(0f)
             rippleProgress.animateTo(1f, animationSpec = tween(260))
             rippleCenter = null
-        }
-    }
-
-    val sendQuickKey: (Int, Int) -> Unit = { usage, extraMods ->
-        subtleHaptic()
-        val mods = activeModifiers or extraMods
-        activeModifiers = 0
-        if (currentConnected) {
-            keyQueue.trySend(KeyStroke(usage, false) to mods)
         }
     }
 
@@ -420,27 +409,26 @@ fun TrackpadScreen(
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // 1. Compact Top Action Bar (40.dp)
+            // 1. Minimal Top Action Bar (40.dp): BT pill | Keyboard Toggle | Settings gear
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(40.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(34.dp)
                         .clip(CircleShape)
                         .background(PadLinkColors.SurfaceMatte)
-                        .border(1.dp, PadLinkColors.HairlineBorder, CircleShape)
                         .clickable {
                             subtleHaptic()
                             showDevicesDialog = true
                         }
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -459,16 +447,6 @@ fun TrackpadScreen(
 
                 Box(modifier = Modifier.weight(1f))
 
-                ChromeIconButton(36.dp, active = showMediaBar, onClick = {
-                    subtleHaptic()
-                    showMediaBar = !showMediaBar
-                }) { tint -> MediaVectorIcon(tint) }
-
-                ChromeIconButton(36.dp, onClick = {
-                    subtleHaptic()
-                    transportManager.reconnectBt()
-                }) { tint -> ReconnectVectorIcon(tint) }
-
                 ChromeIconButton(36.dp, active = imeVisible, onClick = {
                     subtleHaptic()
                     if (imeVisible) {
@@ -479,28 +457,10 @@ fun TrackpadScreen(
                     }
                 }) { tint -> KeyboardVectorIcon(tint) }
 
-                ChromeIconButton(36.dp, active = savedKeepScreenOn, onClick = {
-                    subtleHaptic()
-                    scope.launch { settingsRepository.setKeepScreenOn(!savedKeepScreenOn) }
-                }) { tint -> SunVectorIcon(tint) }
-
                 ChromeIconButton(36.dp, onClick = {
                     subtleHaptic()
                     showDevicesDialog = true
                 }) { tint -> GearVectorIcon(tint) }
-            }
-
-            // Optional toggleable Media / Presentation bar
-            if (showMediaBar) {
-                MediaPresentationBar(
-                    onConsumerTap = { mask ->
-                        subtleHaptic()
-                        if (currentConnected) {
-                            safeSend { transportManager.send(InputEvent.ConsumerTap(mask)) }
-                        }
-                    },
-                    onKeyTap = { usage -> sendQuickKey(usage, 0) }
-                )
             }
 
             // 2. Flexible Trackpad + Scroll Rail (mirrored if Left-Handed mode is on)
@@ -848,9 +808,14 @@ fun TrackpadScreen(
                         }
                     }
 
+                    val hintAlpha by animateFloatAsState(
+                        targetValue = if (isTrackpadTouched) 0f else 0.36f,
+                        animationSpec = tween(durationMillis = 140),
+                        label = "trackpad_hint_alpha"
+                    )
                     Text(
                         text = if (isConnected) "Trackpad · Pinch zoom · 2-finger scroll" else "Tap BT pill to connect",
-                        color = PadLinkColors.TextSecondary.copy(alpha = 0.4f),
+                        color = PadLinkColors.TextSecondary.copy(alpha = hintAlpha),
                         fontSize = 11.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
@@ -966,42 +931,35 @@ fun TrackpadScreen(
                 }
             }
 
-            // 4. Customizable Quick-Key Strip (38.dp, horizontal scroll)
+            // 4. Clean 4-Button Equal-Width Modifier Strip: Win | Shift | Ctrl | Alt
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    .height(38.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                savedQuickKeys.forEach { keyId ->
-                    when (keyId) {
-                        "Ctrl" -> QuickChip(primaryModLabel, active = (activeModifiers and primaryModMask) != 0) {
-                            toggleModifier(primaryModMask)
-                        }
-                        "Alt" -> QuickChip("Alt", active = (activeModifiers and KeyMap.MOD_LALT) != 0) {
-                            toggleModifier(KeyMap.MOD_LALT)
-                        }
-                        "Shift" -> QuickChip("Shift", active = (activeModifiers and KeyMap.MOD_LSHIFT) != 0) {
-                            toggleModifier(KeyMap.MOD_LSHIFT)
-                        }
-                        "OS" -> QuickChip(if (savedOsMode == OsMode.MACOS) "Opt" else "Win", active = (activeModifiers and KeyMap.MOD_LMETA) != 0) {
-                            toggleModifier(KeyMap.MOD_LMETA)
-                        }
-                        else -> quickKeyUsage(keyId)?.let { usage ->
-                            QuickChip(keyId) { sendQuickKey(usage, 0) }
-                        }
-                    }
-                }
-                QuickChip("123") {
-                    subtleHaptic()
-                    showNumpad = true
-                }
-                QuickChip("+", active = false) {
-                    subtleHaptic()
-                    showCustomizeKeys = true
-                }
+                val osLabel = if (savedOsMode == OsMode.MACOS) "Opt" else "Win"
+                QuickChip(
+                    label = osLabel,
+                    active = (activeModifiers and KeyMap.MOD_LMETA) != 0,
+                    modifier = Modifier.weight(1f)
+                ) { toggleModifier(KeyMap.MOD_LMETA) }
+                QuickChip(
+                    label = "Shift",
+                    active = (activeModifiers and KeyMap.MOD_LSHIFT) != 0,
+                    modifier = Modifier.weight(1f)
+                ) { toggleModifier(KeyMap.MOD_LSHIFT) }
+                QuickChip(
+                    label = primaryModLabel,
+                    active = (activeModifiers and primaryModMask) != 0,
+                    modifier = Modifier.weight(1f)
+                ) { toggleModifier(primaryModMask) }
+                QuickChip(
+                    label = "Alt",
+                    active = (activeModifiers and KeyMap.MOD_LALT) != 0,
+                    modifier = Modifier.weight(1f)
+                ) { toggleModifier(KeyMap.MOD_LALT) }
             }
 
             // 5. Native Phone Keyboard Input Bar (Pinned Bottom, with suggestions/autocorrect)
@@ -1199,28 +1157,6 @@ fun TrackpadScreen(
         )
     }
 
-    if (showNumpad) {
-        NumpadDialog(
-            onDigit = { ch ->
-                subtleHaptic()
-                KeyMap.charToStroke(ch)?.let { stroke ->
-                    if (currentConnected) keyQueue.trySend(stroke to (if (stroke.shift) KeyMap.MOD_LSHIFT else 0))
-                }
-            },
-            onBackspace = { sendQuickKey(KeyMap.KEY_BACKSPACE, 0) },
-            onEnter = { sendQuickKey(KeyMap.KEY_ENTER, 0) },
-            onDismiss = { showNumpad = false }
-        )
-    }
-
-    if (showCustomizeKeys) {
-        CustomizeQuickKeysDialog(
-            selectedKeys = savedQuickKeys,
-            onUpdateKeys = { scope.launch { settingsRepository.setQuickKeys(it) } },
-            onDismiss = { showCustomizeKeys = false }
-        )
-    }
-
     if (showDevicesDialog) {
         DevicesSheet(
             btHidState = btHidState,
@@ -1354,19 +1290,23 @@ private fun UnifiedMouseButton(
 }
 
 @Composable
-private fun QuickChip(label: String, active: Boolean = false, onClick: () -> Unit) {
+private fun QuickChip(
+    label: String,
+    active: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Box(
-        modifier = Modifier
-            .height(34.dp)
+        modifier = modifier
+            .height(36.dp)
             .clip(RoundedCornerShape(9.dp))
-            .background(if (active) PadLinkColors.KeycapActiveBg else PadLinkColors.KeycapElevated)
+            .background(if (active) PadLinkColors.KeycapActiveBg else PadLinkColors.SurfaceMatte)
             .border(
                 1.dp,
                 if (active) PadLinkColors.StatusBtCyan else PadLinkColors.HairlineBorder,
                 RoundedCornerShape(9.dp)
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(

@@ -52,6 +52,7 @@ fun SettingsScreen(
     threeFingerTapAction: ThreeFingerTapAction,
     tapHaptics: Boolean,
     scrollTickHaptics: Boolean,
+    keepScreenOn: Boolean,
     draftMode: Boolean,
     onOsModeChange: (OsMode) -> Unit,
     onSensitivityChange: (Float) -> Unit,
@@ -61,6 +62,7 @@ fun SettingsScreen(
     onThreeFingerTapActionChange: (ThreeFingerTapAction) -> Unit,
     onTapHapticsChange: (Boolean) -> Unit,
     onScrollTickHapticsChange: (Boolean) -> Unit,
+    onKeepScreenOnChange: (Boolean) -> Unit,
     onDraftModeChange: (Boolean) -> Unit,
     onShowOnboarding: () -> Unit,
     onBack: () -> Unit,
@@ -212,7 +214,8 @@ fun SettingsScreen(
                 }
 
                 // Haptics & Typing
-                SettingsSection("Haptics & Typing") {
+                SettingsSection("Haptics & Display") {
+                    SettingsSwitchRow("Keep screen on", keepScreenOn, onKeepScreenOnChange)
                     SettingsSwitchRow("Tap & button haptics", tapHaptics, onTapHapticsChange)
                     SettingsSwitchRow("Scroll-rail tick haptics", scrollTickHaptics, onScrollTickHapticsChange)
                     Text(text = "Default typing mode", color = PadLinkColors.TextSecondary, fontSize = 11.sp)

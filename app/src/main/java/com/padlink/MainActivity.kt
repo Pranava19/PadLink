@@ -107,6 +107,17 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        if (isFinishing) {
+            boundService?.stopCleanly()
+            try {
+                stopService(Intent(this, PadLinkService::class.java))
+            } catch (_: Exception) {
+            }
+        }
+        super.onDestroy()
+    }
+
     private fun requestRuntimePermissionsAndStart() {
         val needed = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&

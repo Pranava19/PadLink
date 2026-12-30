@@ -83,6 +83,16 @@ class PadLinkService : Service() {
                 updateNotification(statusText)
             }
         }
+        // Trigger one auto-reconnect attempt as soon as HID registration completes on launch.
+        serviceScope.launch {
+            var attemptedOnLaunch = false
+            transportManager.btHidState.collect { btHid ->
+                if (!attemptedOnLaunch && btHid is HidState.Registered) {
+                    attemptedOnLaunch = true
+                    tryAutoReconnectLastDevice()
+                }
+            }
+        }
     }
 
     fun tryAutoReconnectLastDevice() {
@@ -97,16 +107,32 @@ class PadLinkService : Service() {
         }
     }
 
+    fun stopCleanly() {
+        try {
+            transportManager.releaseAll()
+            transportManager.disconnectBt()
+        } catch (_: Exception) {
+        }
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            transportManager.releaseAll()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopCleanly()
             return START_NOT_STICKY
         }
 
         startForegroundSafe(formatConnectionState(transportManager.state.value))
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopCleanly()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
