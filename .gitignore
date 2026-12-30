@@ -1,0 +1,29 @@
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+out/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.log
+
+# Local SDK / IDE paths & secrets
+local.properties
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/caches/
+.idea/shelf/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Environment / signing keys
+.env
+.env.*
+*.jks
+*.keystore
