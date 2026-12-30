@@ -8,6 +8,7 @@ import android.os.Build
 import android.view.InputDevice
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -21,7 +22,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -92,7 +92,11 @@ import com.padlink.core.input.KeyMap
 import com.padlink.core.input.KeyStroke
 import com.padlink.core.transport.ConnectionState
 import com.padlink.core.transport.TransportManager
+import com.padlink.data.OsMode
 import com.padlink.data.SettingsRepository
+import com.padlink.data.ThreeFingerTapAction
+import com.padlink.data.TwoFingerTapAction
+import com.padlink.transport.bt.HidDescriptor
 import com.padlink.transport.bt.HidState
 import com.padlink.ui.theme.PadLinkColors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -110,6 +114,7 @@ private const val RIGHT_BUTTON = 2
 private const val MIDDLE_BUTTON = 4
 private const val TAP_TIMEOUT_MS = 250L
 private const val BASE_SCROLL_PX_PER_NOTCH = 28f
+private const val PINCH_PX_PER_STEP = 26f
 private const val INTER_KEY_DELAY_MS = 15L
 private const val CURSOR_KEY_DELAY_MS = 25L
 
@@ -134,45 +139,35 @@ fun TrackpadScreen(
 
     val connectionState by transportManager.state.collectAsStateWithLifecycle()
     val btHidState by transportManager.btHidState.collectAsStateWithLifecycle()
+    val lastError by transportManager.lastError.collectAsStateWithLifecycle()
+    val isHidRegistered by transportManager.isHidRegistered.collectAsStateWithLifecycle()
 
-    val savedSensitivity by settingsRepository.sensitivity.collectAsStateWithLifecycle(
-        initialValue = SettingsRepository.DEFAULT_SENSITIVITY
-    )
-    val savedScrollSpeed by settingsRepository.scrollSpeed.collectAsStateWithLifecycle(
-        initialValue = SettingsRepository.DEFAULT_SCROLL_SPEED
-    )
-    val savedQuickKeys by settingsRepository.quickKeys.collectAsStateWithLifecycle(
-        initialValue = SettingsRepository.DEFAULT_QUICK_KEYS
-    )
-    val savedDraftMode by settingsRepository.draftMode.collectAsStateWithLifecycle(
-        initialValue = false
-    )
-    val savedTapToClick by settingsRepository.tapToClick.collectAsStateWithLifecycle(
-        initialValue = true
-    )
-    val savedNaturalScroll by settingsRepository.naturalScroll.collectAsStateWithLifecycle(
-        initialValue = true
-    )
-    val savedHapticFeedback by settingsRepository.hapticFeedback.collectAsStateWithLifecycle(
-        initialValue = true
-    )
-    val savedKeepScreenOn by settingsRepository.keepScreenOn.collectAsStateWithLifecycle(
-        initialValue = true
-    )
+    val savedSensitivity by settingsRepository.sensitivity.collectAsStateWithLifecycle(SettingsRepository.DEFAULT_SENSITIVITY)
+    val savedScrollSpeed by settingsRepository.scrollSpeed.collectAsStateWithLifecycle(SettingsRepository.DEFAULT_SCROLL_SPEED)
+    val savedQuickKeys by settingsRepository.quickKeys.collectAsStateWithLifecycle(SettingsRepository.DEFAULT_QUICK_KEYS)
+    val savedDraftMode by settingsRepository.draftMode.collectAsStateWithLifecycle(false)
+    val savedTapToClick by settingsRepository.tapToClick.collectAsStateWithLifecycle(true)
+    val savedNaturalScroll by settingsRepository.naturalScroll.collectAsStateWithLifecycle(true)
+    val savedHapticFeedback by settingsRepository.hapticFeedback.collectAsStateWithLifecycle(true)
+    val savedScrollTickHaptics by settingsRepository.scrollTickHaptics.collectAsStateWithLifecycle(true)
+    val savedKeepScreenOn by settingsRepository.keepScreenOn.collectAsStateWithLifecycle(true)
+    val savedOsMode by settingsRepository.osMode.collectAsStateWithLifecycle(OsMode.WINDOWS)
+    val savedLeftHanded by settingsRepository.leftHandedMode.collectAsStateWithLifecycle(false)
+    val savedPointerAccel by settingsRepository.pointerAcceleration.collectAsStateWithLifecycle(true)
+    val savedTwoFingerAction by settingsRepository.twoFingerTapAction.collectAsStateWithLifecycle(TwoFingerTapAction.RIGHT_CLICK)
+    val savedThreeFingerAction by settingsRepository.threeFingerTapAction.collectAsStateWithLifecycle(ThreeFingerTapAction.MIDDLE_CLICK)
+    val savedOnboardingCompleted by settingsRepository.onboardingCompleted.collectAsStateWithLifecycle(true)
 
-    // Deliver touchscreen ACTION_MOVE events immediately without waiting for display vsync.
     DisposableEffect(hostView) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 hostView.requestUnbufferedDispatch(InputDevice.SOURCE_TOUCHSCREEN)
             } catch (_: Exception) {
-                // Ignore if OEM ROM rejects unbuffered dispatch.
             }
         }
         onDispose { }
     }
 
-    // Apply keep-screen-on preference to the host view.
     DisposableEffect(hostView, savedKeepScreenOn) {
         hostView.keepScreenOn = savedKeepScreenOn
         onDispose { }
@@ -180,11 +175,25 @@ fun TrackpadScreen(
 
     var showDevicesDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showMediaBar by remember { mutableStateOf(false) }
+    var showNumpad by remember { mutableStateOf(false) }
+    var showCustomizeKeys by remember { mutableStateOf(false) }
+    var showOnboarding by remember { mutableStateOf(false) }
+
+    LaunchedEffect(savedOnboardingCompleted) {
+        if (!savedOnboardingCompleted) {
+            showOnboarding = true
+        }
+    }
 
     var isTrackpadTouched by remember { mutableStateOf(false) }
     var leftPressed by remember { mutableStateOf(false) }
     var rightPressed by remember { mutableStateOf(false) }
     var dragLocked by remember { mutableStateOf(false) }
+
+    // Tap-to-click visual ripple (fires only on tap end, never during ACTION_MOVE).
+    var rippleCenter by remember { mutableStateOf<Offset?>(null) }
+    val rippleProgress = remember { Animatable(0f) }
 
     var draftMode by remember { mutableStateOf(savedDraftMode) }
     var textValue by remember { mutableStateOf(TextFieldValue("")) }
@@ -193,7 +202,6 @@ fun TrackpadScreen(
     var activeModifiers by remember { mutableIntStateOf(0) }
     var isSendingDraft by remember { mutableStateOf(false) }
 
-    // Ensure Drag-Lock or held buttons never get stuck on leave/dispose.
     DisposableEffect(transportManager) {
         onDispose {
             dragLocked = false
@@ -211,14 +219,16 @@ fun TrackpadScreen(
     val currentTapToClick by rememberUpdatedState(savedTapToClick)
     val currentNaturalScroll by rememberUpdatedState(savedNaturalScroll)
     val currentHapticEnabled by rememberUpdatedState(savedHapticFeedback)
+    val currentScrollTickHaptics by rememberUpdatedState(savedScrollTickHaptics)
+    val currentOsMode by rememberUpdatedState(savedOsMode)
+    val currentPointerAccel by rememberUpdatedState(savedPointerAccel)
+    val currentTwoFingerAction by rememberUpdatedState(savedTwoFingerAction)
+    val currentThreeFingerAction by rememberUpdatedState(savedThreeFingerAction)
 
     LaunchedEffect(isConnected) {
-        if (!isConnected && dragLocked) {
-            dragLocked = false
-        }
+        if (!isConnected && dragLocked) dragLocked = false
     }
 
-    // Auto-open phone's default soft keyboard on launch so word suggestions are ready immediately.
     LaunchedEffect(Unit) {
         delay(150L)
         try {
@@ -251,12 +261,9 @@ fun TrackpadScreen(
     val advertisePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            launchDiscoverable(discoverableLauncher::launch)
-        }
+        if (granted) launchDiscoverable(discoverableLauncher::launch)
     }
 
-    // Shared FIFO queue for live-sync & quick-key strokes (15 ms typing / 25 ms cursor & backspace).
     val keyQueue = remember(transportManager) {
         Channel<Pair<KeyStroke, Int>>(Channel.UNLIMITED)
     }
@@ -278,18 +285,30 @@ fun TrackpadScreen(
 
     if (showSettings) {
         SettingsScreen(
+            osMode = savedOsMode,
             sensitivity = savedSensitivity,
-            quickKeys = savedQuickKeys,
+            leftHandedMode = savedLeftHanded,
+            pointerAcceleration = savedPointerAccel,
+            twoFingerTapAction = savedTwoFingerAction,
+            threeFingerTapAction = savedThreeFingerAction,
+            tapHaptics = savedHapticFeedback,
+            scrollTickHaptics = savedScrollTickHaptics,
             draftMode = savedDraftMode,
-            onSensitivityChange = { value ->
-                scope.launch { settingsRepository.setSensitivity(value) }
+            onOsModeChange = { scope.launch { settingsRepository.setOsMode(it) } },
+            onSensitivityChange = { scope.launch { settingsRepository.setSensitivity(it) } },
+            onLeftHandedModeChange = { scope.launch { settingsRepository.setLeftHandedMode(it) } },
+            onPointerAccelerationChange = { scope.launch { settingsRepository.setPointerAcceleration(it) } },
+            onTwoFingerTapActionChange = { scope.launch { settingsRepository.setTwoFingerTapAction(it) } },
+            onThreeFingerTapActionChange = { scope.launch { settingsRepository.setThreeFingerTapAction(it) } },
+            onTapHapticsChange = { scope.launch { settingsRepository.setHapticFeedback(it) } },
+            onScrollTickHapticsChange = { scope.launch { settingsRepository.setScrollTickHaptics(it) } },
+            onDraftModeChange = {
+                draftMode = it
+                scope.launch { settingsRepository.setDraftMode(it) }
             },
-            onQuickKeysChange = { keys ->
-                scope.launch { settingsRepository.setQuickKeys(keys) }
-            },
-            onDraftModeChange = { enabled ->
-                draftMode = enabled
-                scope.launch { settingsRepository.setDraftMode(enabled) }
+            onShowOnboarding = {
+                showSettings = false
+                showOnboarding = true
             },
             onBack = { showSettings = false },
             modifier = modifier
@@ -297,15 +316,12 @@ fun TrackpadScreen(
         return
     }
 
-    val isBtReady = connectionState is ConnectionState.Idle &&
-        btHidState is HidState.Registered
-
+    val isBtReady = connectionState is ConnectionState.Idle && btHidState is HidState.Registered
     val statusDotColor = when {
         connectionState is ConnectionState.Connected -> PadLinkColors.StatusBtCyan
         connectionState is ConnectionState.Connecting || isBtReady -> PadLinkColors.StatusAmber
         else -> PadLinkColors.StatusSlate
     }
-
     val statusLabel = when (connectionState) {
         is ConnectionState.Connected -> "BT"
         ConnectionState.Connecting -> "BT…"
@@ -316,6 +332,15 @@ fun TrackpadScreen(
     val subtleHaptic = {
         if (savedHapticFeedback) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    val triggerRipple: (Offset) -> Unit = { pos ->
+        rippleCenter = pos
+        scope.launch {
+            rippleProgress.snapTo(0f)
+            rippleProgress.animateTo(1f, animationSpec = tween(260))
+            rippleCenter = null
         }
     }
 
@@ -333,11 +358,55 @@ fun TrackpadScreen(
         activeModifiers = activeModifiers xor mask
     }
 
+    val sendZoomStep: (Boolean) -> Unit = { zoomIn ->
+        if (currentConnected) {
+            if (currentOsMode == OsMode.MACOS) {
+                val usage = if (zoomIn) 0x2E else 0x2D // '=' / '-'
+                safeSend {
+                    transportManager.send(InputEvent.KeyTap(usage, KeyMap.MOD_LMETA))
+                }
+            } else {
+                safeSend {
+                    transportManager.send(InputEvent.Modifier(KeyMap.MOD_LCTRL, true))
+                    transportManager.send(InputEvent.Scroll(dy = if (zoomIn) 1 else -1))
+                    transportManager.send(InputEvent.Modifier(KeyMap.MOD_LCTRL, false))
+                }
+            }
+        }
+    }
+
+    val handleThreeFingerTap = {
+        when (currentThreeFingerAction) {
+            ThreeFingerTapAction.MIDDLE_CLICK -> {
+                safeSend {
+                    transportManager.send(InputEvent.MouseButton(MIDDLE_BUTTON, true))
+                    transportManager.send(InputEvent.MouseButton(MIDDLE_BUTTON, false))
+                }
+            }
+            ThreeFingerTapAction.TASK_VIEW -> {
+                val (usage, mods) = when (currentOsMode) {
+                    OsMode.WINDOWS -> KeyMap.KEY_TAB to KeyMap.MOD_LMETA
+                    OsMode.MACOS -> KeyMap.KEY_UP to KeyMap.MOD_LCTRL
+                    OsMode.LINUX -> KeyMap.KEY_TAB to KeyMap.MOD_LALT
+                }
+                keyQueue.trySend(KeyStroke(usage, false) to mods)
+            }
+            ThreeFingerTapAction.PLAY_PAUSE -> {
+                safeSend {
+                    transportManager.send(InputEvent.ConsumerTap(HidDescriptor.CONSUMER_PLAY_PAUSE))
+                }
+            }
+        }
+    }
+
     val activeTrackpadBorder = when {
         !isTrackpadTouched -> PadLinkColors.HairlineBorder
         isConnected -> PadLinkColors.StatusBtCyan.copy(alpha = 0.6f)
         else -> PadLinkColors.TouchBorderFallback
     }
+
+    val primaryModMask = if (savedOsMode == OsMode.MACOS) KeyMap.MOD_LMETA else KeyMap.MOD_LCTRL
+    val primaryModLabel = if (savedOsMode == OsMode.MACOS) "Cmd" else "Ctrl"
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -351,13 +420,13 @@ fun TrackpadScreen(
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // 1. Compact Top Action Bar (~40.dp)
+            // 1. Compact Top Action Bar (40.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(40.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -369,7 +438,7 @@ fun TrackpadScreen(
                             subtleHaptic()
                             showDevicesDialog = true
                         }
-                        .padding(horizontal = 11.dp),
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -390,303 +459,52 @@ fun TrackpadScreen(
 
                 Box(modifier = Modifier.weight(1f))
 
-                ChromeIconButton(
-                    size = 36.dp,
-                    onClick = {
-                        subtleHaptic()
-                        transportManager.reconnectBt()
-                    }
-                ) { tint -> ReconnectVectorIcon(tint) }
+                ChromeIconButton(36.dp, active = showMediaBar, onClick = {
+                    subtleHaptic()
+                    showMediaBar = !showMediaBar
+                }) { tint -> MediaVectorIcon(tint) }
 
-                ChromeIconButton(
-                    size = 36.dp,
-                    active = imeVisible,
-                    onClick = {
-                        subtleHaptic()
-                        if (imeVisible) {
-                            keyboardController?.hide()
-                        } else {
-                            try {
-                                focusRequester.requestFocus()
-                            } catch (_: Exception) {
-                            }
-                            keyboardController?.show()
-                        }
-                    }
-                ) { tint -> KeyboardVectorIcon(tint) }
+                ChromeIconButton(36.dp, onClick = {
+                    subtleHaptic()
+                    transportManager.reconnectBt()
+                }) { tint -> ReconnectVectorIcon(tint) }
 
-                ChromeIconButton(
-                    size = 36.dp,
-                    active = savedKeepScreenOn,
-                    onClick = {
-                        subtleHaptic()
-                        scope.launch { settingsRepository.setKeepScreenOn(!savedKeepScreenOn) }
+                ChromeIconButton(36.dp, active = imeVisible, onClick = {
+                    subtleHaptic()
+                    if (imeVisible) {
+                        keyboardController?.hide()
+                    } else {
+                        try { focusRequester.requestFocus() } catch (_: Exception) {}
+                        keyboardController?.show()
                     }
-                ) { tint -> SunVectorIcon(tint) }
+                }) { tint -> KeyboardVectorIcon(tint) }
 
-                ChromeIconButton(
-                    size = 36.dp,
-                    onClick = {
-                        subtleHaptic()
-                        showDevicesDialog = true
-                    }
-                ) { tint -> GearVectorIcon(tint) }
+                ChromeIconButton(36.dp, active = savedKeepScreenOn, onClick = {
+                    subtleHaptic()
+                    scope.launch { settingsRepository.setKeepScreenOn(!savedKeepScreenOn) }
+                }) { tint -> SunVectorIcon(tint) }
+
+                ChromeIconButton(36.dp, onClick = {
+                    subtleHaptic()
+                    showDevicesDialog = true
+                }) { tint -> GearVectorIcon(tint) }
             }
 
-            // 2. Flexible Trackpad + Scroll Rail (weight(1f))
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(PadLinkColors.SurfaceMatte)
-                        .border(1.dp, activeTrackpadBorder, RoundedCornerShape(18.dp))
-                        .pointerInput(transportManager, touchSlop, longPressTimeoutMs) {
-                            awaitEachGesture {
-                                val firstDown = awaitFirstDown(requireUnconsumed = false)
-                                isTrackpadTouched = true
-                                val gestureStartMs = firstDown.uptimeMillis
-                                var lastUptimeMs = firstDown.uptimeMillis
-                                var maxPointers = 1
-                                var totalMove = 0f
-                                var hasMoved = false
-                                var isScrolling = false
-                                var remX = 0f
-                                var remY = 0f
-                                var remScroll = 0f
-                                val prevPositions = mutableMapOf<PointerId, Offset>(
-                                    firstDown.id to firstDown.position
-                                )
-
-                                val gestureEnded = AtomicBoolean(false)
-                                val dragActive = AtomicBoolean(false)
-                                var longPressJob: Job? = scope.launch {
-                                    delay(longPressTimeoutMs)
-                                    if (!gestureEnded.get() &&
-                                        !hasMoved &&
-                                        maxPointers == 1 &&
-                                        currentConnected &&
-                                        dragActive.compareAndSet(false, true)
-                                    ) {
-                                        if (currentHapticEnabled) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        }
-                                        safeSend {
-                                            transportManager.send(
-                                                InputEvent.MouseButton(LEFT_BUTTON, true)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                try {
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        val changes = event.changes
-                                        var pressedCount = 0
-                                        var singlePressed = changes.firstOrNull()
-                                        for (i in changes.indices) {
-                                            val c = changes[i]
-                                            if (c.uptimeMillis > lastUptimeMs) {
-                                                lastUptimeMs = c.uptimeMillis
-                                            }
-                                            if (c.pressed) {
-                                                if (pressedCount == 0) singlePressed = c
-                                                pressedCount++
-                                            }
-                                        }
-                                        if (pressedCount > maxPointers) {
-                                            maxPointers = pressedCount
-                                            if (maxPointers > 1) {
-                                                longPressJob?.cancel()
-                                                longPressJob = null
-                                            }
-                                        }
-
-                                        when {
-                                            pressedCount == 1 && singlePressed != null -> {
-                                                val change = singlePressed
-                                                val prev = prevPositions[change.id]
-                                                if (prev != null && maxPointers == 1) {
-                                                    val dx = change.position.x - prev.x
-                                                    val dy = change.position.y - prev.y
-                                                    totalMove += hypot(dx, dy)
-                                                    if (totalMove > touchSlop) {
-                                                        hasMoved = true
-                                                        if (!dragActive.get()) {
-                                                            longPressJob?.cancel()
-                                                            longPressJob = null
-                                                        }
-                                                    }
-                                                    if (hasMoved &&
-                                                        currentConnected &&
-                                                        (dx != 0f || dy != 0f)
-                                                    ) {
-                                                        val scale = currentSensitivity
-                                                        remX += dx * scale
-                                                        remY += dy * scale
-                                                        val intDx = remX.toInt()
-                                                        val intDy = remY.toInt()
-                                                        if (intDx != 0 || intDy != 0) {
-                                                            remX -= intDx
-                                                            remY -= intDy
-                                                            safeSend {
-                                                                transportManager.send(
-                                                                    InputEvent.MouseMove(intDx, intDy)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                change.consume()
-                                            }
-
-                                            pressedCount >= 2 -> {
-                                                var sumDx = 0f
-                                                var sumDy = 0f
-                                                var count = 0
-                                                for (i in changes.indices) {
-                                                    val change = changes[i]
-                                                    if (!change.pressed) continue
-                                                    val prev = prevPositions[change.id]
-                                                    if (prev != null) {
-                                                        sumDx += change.position.x - prev.x
-                                                        sumDy += change.position.y - prev.y
-                                                        count++
-                                                    }
-                                                    change.consume()
-                                                }
-                                                if (count > 0) {
-                                                    val avgDx = sumDx / count
-                                                    val avgDy = sumDy / count
-                                                    totalMove += hypot(avgDx, avgDy)
-                                                    if (totalMove > touchSlop) {
-                                                        isScrolling = true
-                                                    }
-                                                    if (isScrolling &&
-                                                        currentConnected &&
-                                                        avgDy != 0f
-                                                    ) {
-                                                        val dir = if (currentNaturalScroll) 1f else -1f
-                                                        val pxPerNotch =
-                                                            BASE_SCROLL_PX_PER_NOTCH / currentScrollSpeed
-                                                        remScroll += (avgDy * dir) / pxPerNotch
-                                                        val notch = remScroll.toInt()
-                                                        if (notch != 0) {
-                                                            remScroll -= notch
-                                                            safeSend {
-                                                                transportManager.send(
-                                                                    InputEvent.Scroll(notch)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        prevPositions.clear()
-                                        for (i in changes.indices) {
-                                            val change = changes[i]
-                                            if (change.pressed) {
-                                                prevPositions[change.id] = change.position
-                                            }
-                                        }
-                                    } while (pressedCount > 0)
-                                } finally {
-                                    isTrackpadTouched = false
-                                    gestureEnded.set(true)
-                                    longPressJob?.cancel()
-                                    if (dragActive.compareAndSet(true, false)) {
-                                        safeSend {
-                                            transportManager.send(
-                                                InputEvent.MouseButton(LEFT_BUTTON, false)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                val durationMs = lastUptimeMs - gestureStartMs
-                                if (currentConnected &&
-                                    currentTapToClick &&
-                                    durationMs <= TAP_TIMEOUT_MS &&
-                                    totalMove <= touchSlop
-                                ) {
-                                    when {
-                                        maxPointers == 1 && !hasMoved -> {
-                                            if (currentHapticEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            safeSend {
-                                                transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, true))
-                                                transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, false))
-                                            }
-                                        }
-
-                                        maxPointers == 2 && !isScrolling -> {
-                                            if (currentHapticEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            safeSend {
-                                                transportManager.send(InputEvent.MouseButton(RIGHT_BUTTON, true))
-                                                transportManager.send(InputEvent.MouseButton(RIGHT_BUTTON, false))
-                                            }
-                                        }
-
-                                        maxPointers == 3 && !isScrolling -> {
-                                            if (currentHapticEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            safeSend {
-                                                transportManager.send(InputEvent.MouseButton(MIDDLE_BUTTON, true))
-                                                transportManager.send(InputEvent.MouseButton(MIDDLE_BUTTON, false))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+            // Optional toggleable Media / Presentation bar
+            if (showMediaBar) {
+                MediaPresentationBar(
+                    onConsumerTap = { mask ->
+                        subtleHaptic()
+                        if (currentConnected) {
+                            safeSend { transportManager.send(InputEvent.ConsumerTap(mask)) }
                         }
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val inset = 14.dp.toPx()
-                        val tickLen = 10.dp.toPx()
-                        val stroke = 1.2.dp.toPx()
-                        val tickColor = PadLinkColors.HairlineBorder
+                    },
+                    onKeyTap = { usage -> sendQuickKey(usage, 0) }
+                )
+            }
 
-                        drawLine(tickColor, Offset(inset, inset), Offset(inset + tickLen, inset), stroke)
-                        drawLine(tickColor, Offset(inset, inset), Offset(inset, inset + tickLen), stroke)
-                        drawLine(tickColor, Offset(size.width - inset, inset), Offset(size.width - inset - tickLen, inset), stroke)
-                        drawLine(tickColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + tickLen), stroke)
-                        drawLine(tickColor, Offset(inset, size.height - inset), Offset(inset + tickLen, size.height - inset), stroke)
-                        drawLine(tickColor, Offset(inset, size.height - inset), Offset(inset, size.height - inset - tickLen), stroke)
-                        drawLine(tickColor, Offset(size.width - inset, size.height - inset), Offset(size.width - inset - tickLen, size.height - inset), stroke)
-                        drawLine(tickColor, Offset(size.width - inset, size.height - inset), Offset(size.width - inset, size.height - inset - tickLen), stroke)
-
-                        drawCircle(
-                            color = PadLinkColors.TextSecondary.copy(alpha = 0.16f),
-                            radius = 2.dp.toPx(),
-                            center = Offset(size.width / 2f, size.height / 2f)
-                        )
-                    }
-
-                    Text(
-                        text = if (isConnected) "Trackpad · Tap to click" else "Tap BT pill to connect",
-                        color = PadLinkColors.TextSecondary.copy(alpha = 0.4f),
-                        fontSize = 11.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 10.dp)
-                    )
-                }
-
-                // 44.dp right-edge vertical scroll rail
+            // 2. Flexible Trackpad + Scroll Rail (mirrored if Left-Handed mode is on)
+            val scrollRail: @Composable () -> Unit = {
                 Box(
                     modifier = Modifier
                         .width(44.dp)
@@ -721,16 +539,13 @@ fun TrackpadScreen(
                                         prevY = active.position.y
                                         if (currentConnected && dy != 0f) {
                                             val dir = if (currentNaturalScroll) 1f else -1f
-                                            val pxPerNotch =
-                                                BASE_SCROLL_PX_PER_NOTCH / currentScrollSpeed
+                                            val pxPerNotch = BASE_SCROLL_PX_PER_NOTCH / currentScrollSpeed
                                             remScroll += (dy * dir) / pxPerNotch
                                             val notch = remScroll.toInt()
                                             if (notch != 0) {
                                                 remScroll -= notch
-                                                if (currentHapticEnabled) {
-                                                    haptic.performHapticFeedback(
-                                                        HapticFeedbackType.TextHandleMove
-                                                    )
+                                                if (currentScrollTickHaptics) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 }
                                                 safeSend {
                                                     transportManager.send(InputEvent.Scroll(notch))
@@ -761,14 +576,294 @@ fun TrackpadScreen(
                 }
             }
 
-            // 3. Compact Mouse Controls Strip (40.dp)
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (savedLeftHanded) scrollRail()
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(PadLinkColors.SurfaceMatte)
+                        .border(1.dp, activeTrackpadBorder, RoundedCornerShape(18.dp))
+                        .pointerInput(transportManager, touchSlop, longPressTimeoutMs) {
+                            awaitEachGesture {
+                                val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                isTrackpadTouched = true
+                                val tapPos = firstDown.position
+                                val gestureStartMs = firstDown.uptimeMillis
+                                var lastUptimeMs = firstDown.uptimeMillis
+                                var maxPointers = 1
+                                var totalMove = 0f
+                                var hasMoved = false
+                                var isScrolling = false
+                                var remX = 0f
+                                var remY = 0f
+                                var remScrollY = 0f
+                                var remScrollX = 0f
+                                var prevPinchDist = -1f
+                                var remPinch = 0f
+                                val prevPositions = mutableMapOf<PointerId, Offset>(
+                                    firstDown.id to firstDown.position
+                                )
+
+                                val gestureEnded = AtomicBoolean(false)
+                                val dragActive = AtomicBoolean(false)
+                                var longPressJob: Job? = scope.launch {
+                                    delay(longPressTimeoutMs)
+                                    if (!gestureEnded.get() &&
+                                        !hasMoved &&
+                                        maxPointers == 1 &&
+                                        currentConnected &&
+                                        dragActive.compareAndSet(false, true)
+                                    ) {
+                                        if (currentHapticEnabled) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                        safeSend {
+                                            transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, true))
+                                        }
+                                    }
+                                }
+
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val changes = event.changes
+                                        var pressedCount = 0
+                                        var singlePressed = changes.firstOrNull()
+                                        var p1: Offset? = null
+                                        var p2: Offset? = null
+                                        for (i in changes.indices) {
+                                            val c = changes[i]
+                                            if (c.uptimeMillis > lastUptimeMs) lastUptimeMs = c.uptimeMillis
+                                            if (c.pressed) {
+                                                if (pressedCount == 0) {
+                                                    singlePressed = c
+                                                    p1 = c.position
+                                                } else if (pressedCount == 1) {
+                                                    p2 = c.position
+                                                }
+                                                pressedCount++
+                                            }
+                                        }
+                                        if (pressedCount > maxPointers) {
+                                            maxPointers = pressedCount
+                                            if (maxPointers > 1) {
+                                                longPressJob?.cancel()
+                                                longPressJob = null
+                                            }
+                                        }
+
+                                        when {
+                                            pressedCount == 1 && singlePressed != null -> {
+                                                prevPinchDist = -1f
+                                                val change = singlePressed
+                                                val prev = prevPositions[change.id]
+                                                if (prev != null && maxPointers == 1) {
+                                                    val dx = change.position.x - prev.x
+                                                    val dy = change.position.y - prev.y
+                                                    val dist = hypot(dx, dy)
+                                                    totalMove += dist
+                                                    if (totalMove > touchSlop) {
+                                                        hasMoved = true
+                                                        if (!dragActive.get()) {
+                                                            longPressJob?.cancel()
+                                                            longPressJob = null
+                                                        }
+                                                    }
+                                                    if (hasMoved && currentConnected && (dx != 0f || dy != 0f)) {
+                                                        val accel = if (currentPointerAccel) {
+                                                            (1f + (dist / 18f).coerceAtMost(1.8f))
+                                                        } else 1f
+                                                        val scale = currentSensitivity * accel
+                                                        remX += dx * scale
+                                                        remY += dy * scale
+                                                        val intDx = remX.toInt()
+                                                        val intDy = remY.toInt()
+                                                        if (intDx != 0 || intDy != 0) {
+                                                            remX -= intDx
+                                                            remY -= intDy
+                                                            safeSend {
+                                                                transportManager.send(InputEvent.MouseMove(intDx, intDy))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                change.consume()
+                                            }
+
+                                            pressedCount >= 2 -> {
+                                                // Two-finger pinch-to-zoom detection
+                                                if (pressedCount == 2 && p1 != null && p2 != null) {
+                                                    val curDist = hypot(p2.x - p1.x, p2.y - p1.y)
+                                                    if (prevPinchDist >= 0f) {
+                                                        val deltaDist = curDist - prevPinchDist
+                                                        remPinch += deltaDist
+                                                        if (abs(remPinch) >= PINCH_PX_PER_STEP) {
+                                                            val zoomIn = remPinch > 0f
+                                                            remPinch = 0f
+                                                            isScrolling = true
+                                                            sendZoomStep(zoomIn)
+                                                        }
+                                                    }
+                                                    prevPinchDist = curDist
+                                                }
+
+                                                var sumDx = 0f
+                                                var sumDy = 0f
+                                                var count = 0
+                                                for (i in changes.indices) {
+                                                    val change = changes[i]
+                                                    if (!change.pressed) continue
+                                                    val prev = prevPositions[change.id]
+                                                    if (prev != null) {
+                                                        sumDx += change.position.x - prev.x
+                                                        sumDy += change.position.y - prev.y
+                                                        count++
+                                                    }
+                                                    change.consume()
+                                                }
+                                                if (count > 0) {
+                                                    val avgDx = sumDx / count
+                                                    val avgDy = sumDy / count
+                                                    totalMove += hypot(avgDx, avgDy)
+                                                    if (totalMove > touchSlop) isScrolling = true
+                                                    if (isScrolling && currentConnected) {
+                                                        val dir = if (currentNaturalScroll) 1f else -1f
+                                                        val pxPerNotch = BASE_SCROLL_PX_PER_NOTCH / currentScrollSpeed
+                                                        remScrollY += (avgDy * dir) / pxPerNotch
+                                                        remScrollX += (-avgDx * dir) / pxPerNotch
+                                                        val vNotch = remScrollY.toInt()
+                                                        val hNotch = remScrollX.toInt()
+                                                        if (vNotch != 0 || hNotch != 0) {
+                                                            remScrollY -= vNotch
+                                                            remScrollX -= hNotch
+                                                            safeSend {
+                                                                transportManager.send(InputEvent.Scroll(dy = vNotch, dx = hNotch))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        prevPositions.clear()
+                                        for (i in changes.indices) {
+                                            val change = changes[i]
+                                            if (change.pressed) prevPositions[change.id] = change.position
+                                        }
+                                    } while (pressedCount > 0)
+                                } finally {
+                                    isTrackpadTouched = false
+                                    gestureEnded.set(true)
+                                    longPressJob?.cancel()
+                                    if (dragActive.compareAndSet(true, false)) {
+                                        safeSend {
+                                            transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, false))
+                                        }
+                                    }
+                                }
+
+                                val durationMs = lastUptimeMs - gestureStartMs
+                                if (currentConnected &&
+                                    currentTapToClick &&
+                                    durationMs <= TAP_TIMEOUT_MS &&
+                                    totalMove <= touchSlop
+                                ) {
+                                    when {
+                                        maxPointers == 1 && !hasMoved -> {
+                                            if (currentHapticEnabled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            triggerRipple(tapPos)
+                                            safeSend {
+                                                transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, true))
+                                                transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, false))
+                                            }
+                                        }
+
+                                        maxPointers == 2 && !isScrolling -> {
+                                            if (currentHapticEnabled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            triggerRipple(tapPos)
+                                            val btn = if (currentTwoFingerAction == TwoFingerTapAction.MIDDLE_CLICK) {
+                                                MIDDLE_BUTTON
+                                            } else RIGHT_BUTTON
+                                            safeSend {
+                                                transportManager.send(InputEvent.MouseButton(btn, true))
+                                                transportManager.send(InputEvent.MouseButton(btn, false))
+                                            }
+                                        }
+
+                                        maxPointers == 3 && !isScrolling -> {
+                                            if (currentHapticEnabled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            triggerRipple(tapPos)
+                                            handleThreeFingerTap()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val inset = 14.dp.toPx()
+                        val tickLen = 10.dp.toPx()
+                        val stroke = 1.2.dp.toPx()
+                        val tickColor = PadLinkColors.HairlineBorder
+
+                        drawLine(tickColor, Offset(inset, inset), Offset(inset + tickLen, inset), stroke)
+                        drawLine(tickColor, Offset(inset, inset), Offset(inset, inset + tickLen), stroke)
+                        drawLine(tickColor, Offset(size.width - inset, inset), Offset(size.width - inset - tickLen, inset), stroke)
+                        drawLine(tickColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + tickLen), stroke)
+                        drawLine(tickColor, Offset(inset, size.height - inset), Offset(inset + tickLen, size.height - inset), stroke)
+                        drawLine(tickColor, Offset(inset, size.height - inset), Offset(inset, size.height - inset - tickLen), stroke)
+                        drawLine(tickColor, Offset(size.width - inset, size.height - inset), Offset(size.width - inset - tickLen, size.height - inset), stroke)
+                        drawLine(tickColor, Offset(size.width - inset, size.height - inset), Offset(size.width - inset, size.height - inset - tickLen), stroke)
+
+                        drawCircle(
+                            color = PadLinkColors.TextSecondary.copy(alpha = 0.16f),
+                            radius = 2.dp.toPx(),
+                            center = Offset(size.width / 2f, size.height / 2f)
+                        )
+
+                        // Subtle matte tap-to-click ripple
+                        val rc = rippleCenter
+                        if (rc != null) {
+                            val p = rippleProgress.value
+                            drawCircle(
+                                color = PadLinkColors.StatusBtCyan.copy(alpha = (1f - p) * 0.35f),
+                                radius = 12.dp.toPx() + (28.dp.toPx() * p),
+                                center = rc,
+                                style = Stroke(width = 1.6.dp.toPx())
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (isConnected) "Trackpad · Pinch zoom · 2-finger scroll" else "Tap BT pill to connect",
+                        color = PadLinkColors.TextSecondary.copy(alpha = 0.4f),
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp)
+                    )
+                }
+
+                if (!savedLeftHanded) scrollRail()
+            }
+
+            // 3. Compact Mouse Controls Strip (40.dp, swaps L/R in Left-Handed mode)
+            val leftBtn: @Composable (Modifier) -> Unit = { m ->
                 UnifiedMouseButton(
                     label = "Left",
                     pressed = leftPressed || dragLocked,
@@ -777,18 +872,37 @@ fun TrackpadScreen(
                     hapticEnabled = savedHapticFeedback,
                     onSendEvent = { event ->
                         if (dragLocked && event is InputEvent.MouseButton && !event.down) {
-                            // Keep left button held while Drag Lock is active.
-                        } else {
-                            transportManager.send(event)
-                        }
+                        } else transportManager.send(event)
                     },
                     onPressedChange = { leftPressed = it },
-                    modifier = Modifier.weight(1f)
+                    modifier = m
                 )
+            }
+            val rightBtn: @Composable (Modifier) -> Unit = { m ->
+                UnifiedMouseButton(
+                    label = "Right",
+                    pressed = rightPressed,
+                    buttonBit = RIGHT_BUTTON,
+                    isConnected = currentConnected,
+                    hapticEnabled = savedHapticFeedback,
+                    onSendEvent = { transportManager.send(it) },
+                    onPressedChange = { rightPressed = it },
+                    modifier = m
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (savedLeftHanded) rightBtn(Modifier.weight(1f)) else leftBtn(Modifier.weight(1f))
 
                 Box(
                     modifier = Modifier
-                        .width(60.dp)
+                        .width(56.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (dragLocked) PadLinkColors.KeycapActiveBg else PadLinkColors.SurfaceMatte)
@@ -802,12 +916,8 @@ fun TrackpadScreen(
                             if (currentConnected) {
                                 val next = !dragLocked
                                 dragLocked = next
-                                safeSend {
-                                    transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, next))
-                                }
-                            } else {
-                                dragLocked = false
-                            }
+                                safeSend { transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, next)) }
+                            } else dragLocked = false
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -819,18 +929,8 @@ fun TrackpadScreen(
                     )
                 }
 
-                UnifiedMouseButton(
-                    label = "Right",
-                    pressed = rightPressed,
-                    buttonBit = RIGHT_BUTTON,
-                    isConnected = currentConnected,
-                    hapticEnabled = savedHapticFeedback,
-                    onSendEvent = { transportManager.send(it) },
-                    onPressedChange = { rightPressed = it },
-                    modifier = Modifier.weight(1f)
-                )
+                if (savedLeftHanded) leftBtn(Modifier.weight(1f)) else rightBtn(Modifier.weight(1f))
 
-                // Compact 1x / 1.5x / 2x speed pill switcher
                 Row(
                     modifier = Modifier
                         .fillMaxHeight()
@@ -866,7 +966,7 @@ fun TrackpadScreen(
                 }
             }
 
-            // 4. Quick-Key Strip (Horizontal Scroll, 38.dp)
+            // 4. Customizable Quick-Key Strip (38.dp, horizontal scroll)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -875,19 +975,33 @@ fun TrackpadScreen(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                QuickChip("Ctrl", active = (activeModifiers and KeyMap.MOD_LCTRL) != 0) {
-                    toggleModifier(KeyMap.MOD_LCTRL)
+                savedQuickKeys.forEach { keyId ->
+                    when (keyId) {
+                        "Ctrl" -> QuickChip(primaryModLabel, active = (activeModifiers and primaryModMask) != 0) {
+                            toggleModifier(primaryModMask)
+                        }
+                        "Alt" -> QuickChip("Alt", active = (activeModifiers and KeyMap.MOD_LALT) != 0) {
+                            toggleModifier(KeyMap.MOD_LALT)
+                        }
+                        "Shift" -> QuickChip("Shift", active = (activeModifiers and KeyMap.MOD_LSHIFT) != 0) {
+                            toggleModifier(KeyMap.MOD_LSHIFT)
+                        }
+                        "OS" -> QuickChip(if (savedOsMode == OsMode.MACOS) "Opt" else "Win", active = (activeModifiers and KeyMap.MOD_LMETA) != 0) {
+                            toggleModifier(KeyMap.MOD_LMETA)
+                        }
+                        else -> quickKeyUsage(keyId)?.let { usage ->
+                            QuickChip(keyId) { sendQuickKey(usage, 0) }
+                        }
+                    }
                 }
-                QuickChip("Alt", active = (activeModifiers and KeyMap.MOD_LALT) != 0) {
-                    toggleModifier(KeyMap.MOD_LALT)
+                QuickChip("123") {
+                    subtleHaptic()
+                    showNumpad = true
                 }
-                QuickChip("Shift", active = (activeModifiers and KeyMap.MOD_LSHIFT) != 0) {
-                    toggleModifier(KeyMap.MOD_LSHIFT)
+                QuickChip("+", active = false) {
+                    subtleHaptic()
+                    showCustomizeKeys = true
                 }
-                QuickChip("Bksp") { sendQuickKey(KeyMap.KEY_BACKSPACE, 0) }
-                QuickChip("Enter") { sendQuickKey(KeyMap.KEY_ENTER, 0) }
-                QuickChip("Esc") { sendQuickKey(KeyMap.KEY_ESC, 0) }
-                QuickChip("Tab") { sendQuickKey(KeyMap.KEY_TAB, 0) }
             }
 
             // 5. Native Phone Keyboard Input Bar (Pinned Bottom, with suggestions/autocorrect)
@@ -896,7 +1010,6 @@ fun TrackpadScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Live / Draft mini toggle
                 Box(
                     modifier = Modifier
                         .height(48.dp)
@@ -939,7 +1052,6 @@ fun TrackpadScreen(
                         val prefixLen = commonPrefixLen(oldText, newText)
                         val maxSuffix = minOf(oldText.length, newText.length) - prefixLen
                         val suffixLen = commonSuffixLen(oldText, newText, maxSuffix)
-
                         val deletedCount = oldText.length - prefixLen - suffixLen
                         val insertedSlice = newText.substring(prefixLen, newText.length - suffixLen)
 
@@ -949,18 +1061,11 @@ fun TrackpadScreen(
                             val deleteEndPos = prefixLen + deletedCount
                             val moveDelta = deleteEndPos - laptopCursorPos
                             if (moveDelta > 0) {
-                                repeat(moveDelta) {
-                                    keyQueue.trySend(KeyStroke(KeyMap.KEY_RIGHT, false) to 0)
-                                }
+                                repeat(moveDelta) { keyQueue.trySend(KeyStroke(KeyMap.KEY_RIGHT, false) to 0) }
                             } else if (moveDelta < 0) {
-                                repeat(-moveDelta) {
-                                    keyQueue.trySend(KeyStroke(KeyMap.KEY_LEFT, false) to 0)
-                                }
+                                repeat(-moveDelta) { keyQueue.trySend(KeyStroke(KeyMap.KEY_LEFT, false) to 0) }
                             }
-
-                            repeat(deletedCount) {
-                                keyQueue.trySend(KeyStroke(KeyMap.KEY_BACKSPACE, false) to 0)
-                            }
+                            repeat(deletedCount) { keyQueue.trySend(KeyStroke(KeyMap.KEY_BACKSPACE, false) to 0) }
 
                             var extraMods = activeModifiers
                             for (ch in insertedSlice) {
@@ -1008,12 +1113,7 @@ fun TrackpadScreen(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = "✕",
-                                    color = PadLinkColors.TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Text("✕", color = PadLinkColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     },
@@ -1033,15 +1133,11 @@ fun TrackpadScreen(
                         .focusRequester(focusRequester)
                 )
 
-                // Send button (pushes draft text immediately, or Enter in Live mode if empty)
                 Box(
                     modifier = Modifier
                         .height(48.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (isConnected) PadLinkColors.StatusBtCyan
-                            else PadLinkColors.KeycapElevated
-                        )
+                        .background(if (isConnected) PadLinkColors.StatusBtCyan else PadLinkColors.KeycapElevated)
                         .clickable(enabled = isConnected && !isSendingDraft) {
                             subtleHaptic()
                             val toSend = textValue.text
@@ -1056,8 +1152,7 @@ fun TrackpadScreen(
                                             } else {
                                                 KeyMap.charToStroke(ch) ?: continue
                                             }
-                                            val mods = if (stroke.shift) KeyMap.MOD_LSHIFT else 0
-                                            keyQueue.trySend(stroke to mods)
+                                            keyQueue.trySend(stroke to (if (stroke.shift) KeyMap.MOD_LSHIFT else 0))
                                             delay(INTER_KEY_DELAY_MS)
                                         }
                                         textValue = TextFieldValue("")
@@ -1088,47 +1183,79 @@ fun TrackpadScreen(
         }
     }
 
+    if (showOnboarding) {
+        PairingOnboardingSheet(
+            onOpenDiscoverable = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    advertisePermissionLauncher.launch(Manifest.permission.BLUETOOTH_ADVERTISE)
+                } else launchDiscoverable(discoverableLauncher::launch)
+            },
+            onDone = {
+                showOnboarding = false
+                scope.launch { settingsRepository.setOnboardingCompleted(true) }
+            }
+        )
+    }
+
+    if (showNumpad) {
+        NumpadDialog(
+            onDigit = { ch ->
+                subtleHaptic()
+                KeyMap.charToStroke(ch)?.let { stroke ->
+                    if (currentConnected) keyQueue.trySend(stroke to (if (stroke.shift) KeyMap.MOD_LSHIFT else 0))
+                }
+            },
+            onBackspace = { sendQuickKey(KeyMap.KEY_BACKSPACE, 0) },
+            onEnter = { sendQuickKey(KeyMap.KEY_ENTER, 0) },
+            onDismiss = { showNumpad = false }
+        )
+    }
+
+    if (showCustomizeKeys) {
+        CustomizeQuickKeysDialog(
+            selectedKeys = savedQuickKeys,
+            onUpdateKeys = { scope.launch { settingsRepository.setQuickKeys(it) } },
+            onDismiss = { showCustomizeKeys = false }
+        )
+    }
+
     if (showDevicesDialog) {
         DevicesSheet(
             btHidState = btHidState,
+            adapterEnabled = transportManager.isBluetoothEnabled(),
+            isHidRegistered = isHidRegistered,
+            lastError = lastError,
             pairedDevices = pairedDevices,
             sensitivity = savedSensitivity,
             scrollSpeed = savedScrollSpeed,
             tapToClick = savedTapToClick,
             naturalScroll = savedNaturalScroll,
             hapticFeedback = savedHapticFeedback,
+            scrollTickHaptics = savedScrollTickHaptics,
+            leftHandedMode = savedLeftHanded,
+            pointerAcceleration = savedPointerAccel,
             onDiscoverable = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.BLUETOOTH_ADVERTISE
-                    ) != PackageManager.PERMISSION_GRANTED
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED
                 ) {
                     advertisePermissionLauncher.launch(Manifest.permission.BLUETOOTH_ADVERTISE)
-                } else {
-                    launchDiscoverable(discoverableLauncher::launch)
-                }
+                } else launchDiscoverable(discoverableLauncher::launch)
             },
             onConnectBt = { device ->
                 transportManager.connectBt(device)
                 showDevicesDialog = false
             },
             onDisconnectBt = { transportManager.disconnectBt() },
-            onSensitivityChange = { value ->
-                scope.launch { settingsRepository.setSensitivity(value) }
-            },
-            onScrollSpeedChange = { value ->
-                scope.launch { settingsRepository.setScrollSpeed(value) }
-            },
-            onTapToClickChange = { enabled ->
-                scope.launch { settingsRepository.setTapToClick(enabled) }
-            },
-            onNaturalScrollChange = { enabled ->
-                scope.launch { settingsRepository.setNaturalScroll(enabled) }
-            },
-            onHapticFeedbackChange = { enabled ->
-                scope.launch { settingsRepository.setHapticFeedback(enabled) }
-            },
+            onSensitivityChange = { scope.launch { settingsRepository.setSensitivity(it) } },
+            onScrollSpeedChange = { scope.launch { settingsRepository.setScrollSpeed(it) } },
+            onTapToClickChange = { scope.launch { settingsRepository.setTapToClick(it) } },
+            onNaturalScrollChange = { scope.launch { settingsRepository.setNaturalScroll(it) } },
+            onHapticFeedbackChange = { scope.launch { settingsRepository.setHapticFeedback(it) } },
+            onScrollTickHapticsChange = { scope.launch { settingsRepository.setScrollTickHaptics(it) } },
+            onLeftHandedModeChange = { scope.launch { settingsRepository.setLeftHandedMode(it) } },
+            onPointerAccelerationChange = { scope.launch { settingsRepository.setPointerAcceleration(it) } },
             onOpenAdvancedSettings = {
                 showDevicesDialog = false
                 showSettings = true
@@ -1136,6 +1263,36 @@ fun TrackpadScreen(
             onDismiss = { showDevicesDialog = false }
         )
     }
+}
+
+private fun quickKeyUsage(label: String): Int? = when (label) {
+    "Bksp" -> KeyMap.KEY_BACKSPACE
+    "Enter" -> KeyMap.KEY_ENTER
+    "Esc" -> KeyMap.KEY_ESC
+    "Tab" -> KeyMap.KEY_TAB
+    "Del" -> KeyMap.KEY_DELETE
+    "Home" -> KeyMap.KEY_HOME
+    "End" -> KeyMap.KEY_END
+    "PgUp" -> KeyMap.KEY_PAGE_UP
+    "PgDn" -> KeyMap.KEY_PAGE_DOWN
+    "Up" -> KeyMap.KEY_UP
+    "Down" -> KeyMap.KEY_DOWN
+    "Left" -> KeyMap.KEY_LEFT
+    "Right" -> KeyMap.KEY_RIGHT
+    "PrtSc" -> KeyMap.KEY_PRINT_SCREEN
+    "F1" -> KeyMap.KEY_F1
+    "F2" -> KeyMap.KEY_F2
+    "F3" -> KeyMap.KEY_F3
+    "F4" -> KeyMap.KEY_F4
+    "F5" -> KeyMap.KEY_F5
+    "F6" -> KeyMap.KEY_F6
+    "F7" -> KeyMap.KEY_F7
+    "F8" -> KeyMap.KEY_F8
+    "F9" -> KeyMap.KEY_F9
+    "F10" -> KeyMap.KEY_F10
+    "F11" -> KeyMap.KEY_F11
+    "F12" -> KeyMap.KEY_F12
+    else -> null
 }
 
 @Composable
@@ -1175,19 +1332,13 @@ private fun UnifiedMouseButton(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     onPressedChange(true)
-                    if (currentHaptic) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                    if (currentConnected) {
-                        safeSend { currentSendEvent(InputEvent.MouseButton(buttonBit, true)) }
-                    }
+                    if (currentHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (currentConnected) safeSend { currentSendEvent(InputEvent.MouseButton(buttonBit, true)) }
                     try {
                         waitForUpOrCancellation()
                     } finally {
                         onPressedChange(false)
-                        if (currentConnected) {
-                            safeSend { currentSendEvent(InputEvent.MouseButton(buttonBit, false)) }
-                        }
+                        if (currentConnected) safeSend { currentSendEvent(InputEvent.MouseButton(buttonBit, false)) }
                     }
                 }
             },
@@ -1203,11 +1354,7 @@ private fun UnifiedMouseButton(
 }
 
 @Composable
-private fun QuickChip(
-    label: String,
-    active: Boolean = false,
-    onClick: () -> Unit
-) {
+private fun QuickChip(label: String, active: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .height(34.dp)
@@ -1219,7 +1366,7 @@ private fun QuickChip(
                 RoundedCornerShape(9.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1240,8 +1387,8 @@ private fun ChromeIconButton(
     icon: @Composable (Color) -> Unit
 ) {
     val bg = if (active) PadLinkColors.KeycapActiveBg else PadLinkColors.SurfaceMatte
-    val border = if (active) PadLinkColors.StatusAmber.copy(alpha = 0.7f) else PadLinkColors.HairlineBorder
-    val tint = if (active) PadLinkColors.StatusAmber else PadLinkColors.TextPrimary
+    val border = if (active) PadLinkColors.StatusBtCyan.copy(alpha = 0.7f) else PadLinkColors.HairlineBorder
+    val tint = if (active) PadLinkColors.StatusBtCyan else PadLinkColors.TextPrimary
 
     Box(
         modifier = Modifier
@@ -1253,6 +1400,19 @@ private fun ChromeIconButton(
         contentAlignment = Alignment.Center
     ) {
         icon(tint)
+    }
+}
+
+@Composable
+private fun MediaVectorIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(16.dp)) {
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(size.width * 0.28f, size.height * 0.2f)
+            lineTo(size.width * 0.8f, size.height * 0.5f)
+            lineTo(size.width * 0.28f, size.height * 0.8f)
+            close()
+        }
+        drawPath(path, color = tint)
     }
 }
 
@@ -1312,15 +1472,13 @@ private fun GearVectorIcon(tint: Color) {
         drawCircle(color = tint, radius = rInner * 0.85f, center = c, style = Stroke(width = stroke))
         for (i in 0 until 6) {
             val angleRad = Math.toRadians((i * 60).toDouble())
-            val start = Offset(
-                c.x + (rInner * cos(angleRad)).toFloat(),
-                c.y + (rInner * sin(angleRad)).toFloat()
+            drawLine(
+                tint,
+                Offset(c.x + (rInner * cos(angleRad)).toFloat(), c.y + (rInner * sin(angleRad)).toFloat()),
+                Offset(c.x + (rOuter * cos(angleRad)).toFloat(), c.y + (rOuter * sin(angleRad)).toFloat()),
+                stroke,
+                StrokeCap.Round
             )
-            val end = Offset(
-                c.x + (rOuter * cos(angleRad)).toFloat(),
-                c.y + (rOuter * sin(angleRad)).toFloat()
-            )
-            drawLine(tint, start, end, stroke, StrokeCap.Round)
         }
     }
 }
@@ -1335,15 +1493,13 @@ private fun SunVectorIcon(tint: Color) {
         val rOut = size.minDimension * 0.46f
         for (i in 0 until 8) {
             val angleRad = Math.toRadians((i * 45).toDouble())
-            val start = Offset(
-                c.x + (rIn * cos(angleRad)).toFloat(),
-                c.y + (rIn * sin(angleRad)).toFloat()
+            drawLine(
+                tint,
+                Offset(c.x + (rIn * cos(angleRad)).toFloat(), c.y + (rIn * sin(angleRad)).toFloat()),
+                Offset(c.x + (rOut * cos(angleRad)).toFloat(), c.y + (rOut * sin(angleRad)).toFloat()),
+                stroke,
+                StrokeCap.Round
             )
-            val end = Offset(
-                c.x + (rOut * cos(angleRad)).toFloat(),
-                c.y + (rOut * sin(angleRad)).toFloat()
-            )
-            drawLine(tint, start, end, stroke, StrokeCap.Round)
         }
     }
 }

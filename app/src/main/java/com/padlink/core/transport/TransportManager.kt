@@ -37,6 +37,8 @@ class TransportManager(context: Context) {
     val state: StateFlow<ConnectionState> = btTransport.state
     val btState: StateFlow<ConnectionState> = btTransport.state
     val btHidState: StateFlow<HidState> = btTransport.hidState
+    val lastError: StateFlow<String?> = btTransport.lastError
+    val isHidRegistered: StateFlow<Boolean> = btTransport.isHidRegistered
 
     private val queueLock = Any()
     private var pendingDx: Int = 0
@@ -102,6 +104,10 @@ class TransportManager(context: Context) {
             btTransport.start()
         }
     }
+
+    fun isBluetoothEnabled(): Boolean = btTransport.isBluetoothEnabled()
+
+    fun tryAutoReconnect(deviceAddress: String?): Boolean = btTransport.tryAutoReconnect(deviceAddress)
 
     fun pairedDevices(): List<BluetoothDevice> = btTransport.pairedDevices()
 

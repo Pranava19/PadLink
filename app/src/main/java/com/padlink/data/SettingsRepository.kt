@@ -15,6 +15,23 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
+enum class OsMode(val label: String) {
+    WINDOWS("Windows"),
+    MACOS("macOS"),
+    LINUX("Linux")
+}
+
+enum class TwoFingerTapAction(val label: String) {
+    RIGHT_CLICK("Right Click"),
+    MIDDLE_CLICK("Middle Click")
+}
+
+enum class ThreeFingerTapAction(val label: String) {
+    MIDDLE_CLICK("Middle Click"),
+    TASK_VIEW("Task View / Mission Control"),
+    PLAY_PAUSE("Play / Pause")
+}
+
 private val Context.padLinkDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "padlink_settings"
 )
@@ -71,68 +88,136 @@ class SettingsRepository(private val context: Context) {
         prefs[KEY_HAPTIC_FEEDBACK] ?: true
     }
 
+    val scrollTickHaptics: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_SCROLL_TICK_HAPTICS] ?: true
+    }
+
     val keepScreenOn: Flow<Boolean> = safeData.map { prefs ->
         prefs[KEY_KEEP_SCREEN_ON] ?: true
     }
 
+    val lastDeviceAddress: Flow<String?> = safeData.map { prefs ->
+        prefs[KEY_LAST_DEVICE_ADDRESS]?.takeIf { it.isNotBlank() }
+    }
+
+    val osMode: Flow<OsMode> = safeData.map { prefs ->
+        val raw = prefs[KEY_OS_MODE]
+        OsMode.entries.firstOrNull { it.name == raw } ?: OsMode.WINDOWS
+    }
+
+    val leftHandedMode: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_LEFT_HANDED_MODE] ?: false
+    }
+
+    val pointerAcceleration: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_POINTER_ACCELERATION] ?: true
+    }
+
+    val twoFingerTapAction: Flow<TwoFingerTapAction> = safeData.map { prefs ->
+        val raw = prefs[KEY_TWO_FINGER_TAP]
+        TwoFingerTapAction.entries.firstOrNull { it.name == raw } ?: TwoFingerTapAction.RIGHT_CLICK
+    }
+
+    val threeFingerTapAction: Flow<ThreeFingerTapAction> = safeData.map { prefs ->
+        val raw = prefs[KEY_THREE_FINGER_TAP]
+        ThreeFingerTapAction.entries.firstOrNull { it.name == raw } ?: ThreeFingerTapAction.MIDDLE_CLICK
+    }
+
+    val onboardingCompleted: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_ONBOARDING_COMPLETED] ?: false
+    }
+
     suspend fun setSensitivity(value: Float) {
-        dataStore.edit { prefs ->
-            prefs[KEY_SENSITIVITY] = value.coerceIn(0.5f, 3.0f)
-        }
+        dataStore.edit { prefs -> prefs[KEY_SENSITIVITY] = value.coerceIn(0.5f, 3.0f) }
     }
 
     suspend fun setTransportMode(mode: TransportMode) {
-        dataStore.edit { prefs ->
-            prefs[KEY_TRANSPORT_MODE] = mode.name
-        }
+        dataStore.edit { prefs -> prefs[KEY_TRANSPORT_MODE] = mode.name }
     }
 
     suspend fun setQuickKeys(keys: List<String>) {
-        dataStore.edit { prefs ->
-            prefs[KEY_QUICK_KEYS] = keys.joinToString(QUICK_KEY_SEPARATOR)
-        }
+        dataStore.edit { prefs -> prefs[KEY_QUICK_KEYS] = keys.joinToString(QUICK_KEY_SEPARATOR) }
     }
 
     suspend fun setDraftMode(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_DRAFT_MODE] = enabled
-        }
+        dataStore.edit { prefs -> prefs[KEY_DRAFT_MODE] = enabled }
     }
 
     suspend fun setScrollSpeed(value: Float) {
-        dataStore.edit { prefs ->
-            prefs[KEY_SCROLL_SPEED] = value.coerceIn(0.5f, 3.0f)
-        }
+        dataStore.edit { prefs -> prefs[KEY_SCROLL_SPEED] = value.coerceIn(0.5f, 3.0f) }
     }
 
     suspend fun setTapToClick(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_TAP_TO_CLICK] = enabled
-        }
+        dataStore.edit { prefs -> prefs[KEY_TAP_TO_CLICK] = enabled }
     }
 
     suspend fun setNaturalScroll(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_NATURAL_SCROLL] = enabled
-        }
+        dataStore.edit { prefs -> prefs[KEY_NATURAL_SCROLL] = enabled }
     }
 
     suspend fun setHapticFeedback(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[KEY_HAPTIC_FEEDBACK] = enabled
-        }
+        dataStore.edit { prefs -> prefs[KEY_HAPTIC_FEEDBACK] = enabled }
+    }
+
+    suspend fun setScrollTickHaptics(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_SCROLL_TICK_HAPTICS] = enabled }
     }
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setLastDeviceAddress(address: String?) {
         dataStore.edit { prefs ->
-            prefs[KEY_KEEP_SCREEN_ON] = enabled
+            if (address.isNullOrBlank()) {
+                prefs.remove(KEY_LAST_DEVICE_ADDRESS)
+            } else {
+                prefs[KEY_LAST_DEVICE_ADDRESS] = address
+            }
         }
+    }
+
+    suspend fun setOsMode(mode: OsMode) {
+        dataStore.edit { prefs -> prefs[KEY_OS_MODE] = mode.name }
+    }
+
+    suspend fun setLeftHandedMode(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_LEFT_HANDED_MODE] = enabled }
+    }
+
+    suspend fun setPointerAcceleration(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_POINTER_ACCELERATION] = enabled }
+    }
+
+    suspend fun setTwoFingerTapAction(action: TwoFingerTapAction) {
+        dataStore.edit { prefs -> prefs[KEY_TWO_FINGER_TAP] = action.name }
+    }
+
+    suspend fun setThreeFingerTapAction(action: ThreeFingerTapAction) {
+        dataStore.edit { prefs -> prefs[KEY_THREE_FINGER_TAP] = action.name }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_ONBOARDING_COMPLETED] = completed }
     }
 
     companion object {
         const val DEFAULT_SENSITIVITY: Float = 1.5f
         const val DEFAULT_SCROLL_SPEED: Float = 1.0f
-        val DEFAULT_QUICK_KEYS: List<String> = listOf("B", "N", "?")
+
+        val DEFAULT_QUICK_KEYS: List<String> = listOf(
+            "Ctrl", "Alt", "Shift", "Bksp", "Enter", "Esc", "Tab"
+        )
+
+        val ALL_QUICK_KEY_OPTIONS: List<String> = listOf(
+            "Ctrl", "Alt", "Shift", "OS",
+            "Bksp", "Enter", "Esc", "Tab", "Del",
+            "Home", "End", "PgUp", "PgDn",
+            "Up", "Down", "Left", "Right",
+            "PrtSc",
+            "F1", "F2", "F3", "F4", "F5", "F6",
+            "F7", "F8", "F9", "F10", "F11", "F12"
+        )
 
         private const val QUICK_KEY_SEPARATOR = "\u001F"
         private val KEY_SENSITIVITY = floatPreferencesKey("sensitivity")
@@ -143,6 +228,14 @@ class SettingsRepository(private val context: Context) {
         private val KEY_TAP_TO_CLICK = booleanPreferencesKey("tap_to_click")
         private val KEY_NATURAL_SCROLL = booleanPreferencesKey("natural_scroll")
         private val KEY_HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+        private val KEY_SCROLL_TICK_HAPTICS = booleanPreferencesKey("scroll_tick_haptics")
         private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        private val KEY_LAST_DEVICE_ADDRESS = stringPreferencesKey("last_device_address")
+        private val KEY_OS_MODE = stringPreferencesKey("os_mode")
+        private val KEY_LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")
+        private val KEY_POINTER_ACCELERATION = booleanPreferencesKey("pointer_acceleration")
+        private val KEY_TWO_FINGER_TAP = stringPreferencesKey("two_finger_tap_action")
+        private val KEY_THREE_FINGER_TAP = stringPreferencesKey("three_finger_tap_action")
+        private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 }

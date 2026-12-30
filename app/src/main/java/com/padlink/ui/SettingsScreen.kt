@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,20 +15,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,41 +36,42 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.padlink.core.input.KeyMap
+import com.padlink.data.OsMode
+import com.padlink.data.ThreeFingerTapAction
+import com.padlink.data.TwoFingerTapAction
+import com.padlink.ui.theme.PadLinkColors
 import java.util.Locale
 
-private val SettingsBg = Color(0xFF121316)
-private val SettingsBar = Color(0xFF1C1E22)
-private val SettingsChipBg = Color(0xFF252830)
-private val SettingsActiveBg = Color(0xFF2D4A66)
-private val SettingsBorder = Color(0xFF2E323A)
-private val SettingsText = Color(0xFFE8EAED)
-private val SettingsHint = Color(0xFF9AA0A6)
-private val SettingsAccent = Color(0xFF64B5F6)
-private val SettingsError = Color(0xFFEF5350)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    osMode: OsMode,
     sensitivity: Float,
-    quickKeys: List<String>,
+    leftHandedMode: Boolean,
+    pointerAcceleration: Boolean,
+    twoFingerTapAction: TwoFingerTapAction,
+    threeFingerTapAction: ThreeFingerTapAction,
+    tapHaptics: Boolean,
+    scrollTickHaptics: Boolean,
     draftMode: Boolean,
+    onOsModeChange: (OsMode) -> Unit,
     onSensitivityChange: (Float) -> Unit,
-    onQuickKeysChange: (List<String>) -> Unit,
+    onLeftHandedModeChange: (Boolean) -> Unit,
+    onPointerAccelerationChange: (Boolean) -> Unit,
+    onTwoFingerTapActionChange: (TwoFingerTapAction) -> Unit,
+    onThreeFingerTapActionChange: (ThreeFingerTapAction) -> Unit,
+    onTapHapticsChange: (Boolean) -> Unit,
+    onScrollTickHapticsChange: (Boolean) -> Unit,
     onDraftModeChange: (Boolean) -> Unit,
+    onShowOnboarding: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var newKeyInput by remember { mutableStateOf("") }
-    var keyError by remember { mutableStateOf<String?>(null) }
     var sliderSensitivity by remember { mutableFloatStateOf(sensitivity) }
-    LaunchedEffect(sensitivity) {
-        sliderSensitivity = sensitivity
-    }
+    LaunchedEffect(sensitivity) { sliderSensitivity = sensitivity }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = SettingsBg
+        containerColor = PadLinkColors.BgGraphite
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -85,60 +82,69 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SettingsBar)
+                    .background(PadLinkColors.SurfaceMatte)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Settings",
-                    color = SettingsText,
+                    color = PadLinkColors.TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onBack) {
-                    Text(text = "Done", color = SettingsAccent)
+                    Text(text = "Done", color = PadLinkColors.StatusBtCyan)
                 }
             }
 
-            HorizontalDivider(color = SettingsBorder, thickness = 1.dp)
+            HorizontalDivider(color = PadLinkColors.HairlineBorder, thickness = 1.dp)
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Transport mode
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // OS Shortcut Presets
+                SettingsSection("Host OS Preset") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PadLinkColors.BgGraphite)
+                            .border(1.dp, PadLinkColors.HairlineBorder, RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        OsMode.entries.forEach { mode ->
+                            SettingsSegment(
+                                label = mode.label,
+                                selected = osMode == mode,
+                                onClick = { onOsModeChange(mode) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                     Text(
-                        text = "Transport Mode",
-                        color = SettingsText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Bluetooth HID only",
-                        color = SettingsAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        text = when (osMode) {
+                            OsMode.WINDOWS -> "Shortcuts use Ctrl, Alt+Tab, Win+Shift+S"
+                            OsMode.MACOS -> "Shortcuts use Cmd, Cmd+Tab, Cmd+Shift+4"
+                            OsMode.LINUX -> "Shortcuts use Ctrl, Alt+Tab, PrtSc"
+                        },
+                        color = PadLinkColors.TextSecondary,
+                        fontSize = 11.sp
                     )
                 }
 
-                HorizontalDivider(color = SettingsBorder, thickness = 1.dp)
-
-                // Default pointer sensitivity
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Trackpad & Ergonomics
+                SettingsSection("Trackpad & Ergonomics") {
                     Text(
-                        text = String.format(
-                            Locale.US,
-                            "Default Pointer Sensitivity (%.1fx)",
-                            sliderSensitivity
-                        ),
-                        color = SettingsText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
+                        text = String.format(Locale.US, "Pointer Sensitivity · %.1fx", sliderSensitivity),
+                        color = PadLinkColors.TextPrimary,
+                        fontSize = 12.sp
                     )
                     Slider(
                         value = sliderSensitivity,
@@ -146,153 +152,155 @@ fun SettingsScreen(
                         onValueChangeFinished = { onSensitivityChange(sliderSensitivity) },
                         valueRange = 0.5f..3.0f,
                         colors = SliderDefaults.colors(
-                            thumbColor = SettingsAccent,
-                            activeTrackColor = SettingsAccent,
-                            inactiveTrackColor = SettingsBorder
+                            thumbColor = PadLinkColors.StatusBtCyan,
+                            activeTrackColor = PadLinkColors.StatusBtCyan,
+                            inactiveTrackColor = PadLinkColors.HairlineBorder
                         )
                     )
+                    SettingsSwitchRow("Pointer acceleration", pointerAcceleration, onPointerAccelerationChange)
+                    SettingsSwitchRow("Left-handed mode (scroll on left)", leftHandedMode, onLeftHandedModeChange)
                 }
 
-                HorizontalDivider(color = SettingsBorder, thickness = 1.dp)
-
-                // Quick Keys customization
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Quick Keys",
-                        color = SettingsText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    if (quickKeys.isEmpty()) {
-                        Text(text = "No custom keys pinned.", color = SettingsHint, fontSize = 12.sp)
-                    } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            quickKeys.forEachIndexed { index, keyLabel ->
-                                Row(
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(SettingsChipBg)
-                                        .border(1.dp, SettingsBorder, RoundedCornerShape(8.dp))
-                                        .padding(start = 12.dp, end = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = keyLabel,
-                                        color = SettingsText,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .clickable {
-                                                onQuickKeysChange(
-                                                    quickKeys.filterIndexed { i, _ -> i != index }
-                                                )
-                                            }
-                                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "×",
-                                            color = SettingsHint,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = newKeyInput,
-                            onValueChange = { value ->
-                                newKeyInput = value.take(1)
-                                keyError = null
-                            },
-                            singleLine = true,
-                            placeholder = { Text("Char (e.g. /)", color = SettingsHint) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = SettingsText,
-                                unfocusedTextColor = SettingsText,
-                                focusedBorderColor = SettingsAccent,
-                                unfocusedBorderColor = SettingsBorder,
-                                cursorColor = SettingsAccent
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = {
-                                val ch = newKeyInput.firstOrNull()
-                                when {
-                                    ch == null -> keyError = "Enter a single character."
-                                    KeyMap.charToStroke(ch) == null ->
-                                        keyError = "Unsupported character."
-                                    quickKeys.any { it == ch.toString() } ->
-                                        keyError = "Key already pinned."
-                                    else -> {
-                                        onQuickKeysChange(quickKeys + ch.toString())
-                                        newKeyInput = ""
-                                        keyError = null
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("Add")
-                        }
-                    }
-                    if (keyError != null) {
-                        Text(text = keyError!!, color = SettingsError, fontSize = 12.sp)
-                    }
-                }
-
-                HorizontalDivider(color = SettingsBorder, thickness = 1.dp)
-
-                // Typing panel default mode
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Typing Panel Default Mode",
-                        color = SettingsText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                // Gesture Mapping
+                SettingsSection("Gesture Mapping") {
+                    Text(text = "Two-finger tap", color = PadLinkColors.TextSecondary, fontSize = 11.sp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(SettingsChipBg)
-                            .border(1.dp, SettingsBorder, RoundedCornerShape(8.dp))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PadLinkColors.BgGraphite)
+                            .border(1.dp, PadLinkColors.HairlineBorder, RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        SettingsSegment(
-                            label = "Draft & Send",
-                            selected = draftMode,
-                            onClick = { onDraftModeChange(true) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        SettingsSegment(
-                            label = "Live Mirror",
-                            selected = !draftMode,
-                            onClick = { onDraftModeChange(false) },
-                            modifier = Modifier.weight(1f)
+                        TwoFingerTapAction.entries.forEach { action ->
+                            SettingsSegment(
+                                label = action.label,
+                                selected = twoFingerTapAction == action,
+                                onClick = { onTwoFingerTapActionChange(action) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Text(text = "Three-finger tap", color = PadLinkColors.TextSecondary, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PadLinkColors.BgGraphite)
+                            .border(1.dp, PadLinkColors.HairlineBorder, RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        ThreeFingerTapAction.entries.forEach { action ->
+                            val shortLabel = when (action) {
+                                ThreeFingerTapAction.MIDDLE_CLICK -> "Middle"
+                                ThreeFingerTapAction.TASK_VIEW -> "Task View"
+                                ThreeFingerTapAction.PLAY_PAUSE -> "Play/Pause"
+                            }
+                            SettingsSegment(
+                                label = shortLabel,
+                                selected = threeFingerTapAction == action,
+                                onClick = { onThreeFingerTapActionChange(action) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Haptics & Typing
+                SettingsSection("Haptics & Typing") {
+                    SettingsSwitchRow("Tap & button haptics", tapHaptics, onTapHapticsChange)
+                    SettingsSwitchRow("Scroll-rail tick haptics", scrollTickHaptics, onScrollTickHapticsChange)
+                    Text(text = "Default typing mode", color = PadLinkColors.TextSecondary, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PadLinkColors.BgGraphite)
+                            .border(1.dp, PadLinkColors.HairlineBorder, RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        SettingsSegment("Live", !draftMode, { onDraftModeChange(false) }, Modifier.weight(1f))
+                        SettingsSegment("Draft", draftMode, { onDraftModeChange(true) }, Modifier.weight(1f))
+                    }
+                }
+
+                // About / Privacy Card
+                SettingsSection("About & Privacy") {
+                    Text(
+                        text = "PadLink · Bluetooth HID Remote",
+                        color = PadLinkColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Zero internet permissions · No companion PC software · No cloud or telemetry",
+                        color = PadLinkColors.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    TextButton(onClick = onShowOnboarding) {
+                        Text(
+                            text = "View pairing guide",
+                            color = PadLinkColors.StatusBtCyan,
+                            fontSize = 12.sp
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSection(title: String, content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(PadLinkColors.SurfaceMatte)
+            .border(1.dp, PadLinkColors.HairlineBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            color = PadLinkColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        content()
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = label, color = PadLinkColors.TextPrimary, fontSize = 12.sp)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = PadLinkColors.BgGraphite,
+                checkedTrackColor = PadLinkColors.StatusBtCyan,
+                uncheckedThumbColor = PadLinkColors.TextSecondary,
+                uncheckedTrackColor = PadLinkColors.BgGraphite,
+                uncheckedBorderColor = PadLinkColors.HairlineBorder
+            )
+        )
     }
 }
 
@@ -305,17 +313,18 @@ private fun SettingsSegment(
 ) {
     Box(
         modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) SettingsActiveBg else Color.Transparent)
+            .height(30.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (selected) PadLinkColors.KeycapActiveBg else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (selected) SettingsAccent else SettingsHint,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
+            color = if (selected) PadLinkColors.StatusBtCyan else PadLinkColors.TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }

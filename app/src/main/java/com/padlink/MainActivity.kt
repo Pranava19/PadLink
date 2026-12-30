@@ -90,8 +90,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Retry BT HID registration when returning to foreground (required by Android).
+        // Retry BT HID registration and quietly attempt one auto-reconnect to the last host.
         boundService?.transportManager?.reconnectBt()
+        boundService?.tryAutoReconnectLastDevice()
     }
 
     override fun onStop() {

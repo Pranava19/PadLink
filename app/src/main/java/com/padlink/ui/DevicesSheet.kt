@@ -3,6 +3,7 @@ package com.padlink.ui
 import android.bluetooth.BluetoothDevice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,12 +48,18 @@ import java.util.Locale
 @Composable
 fun DevicesSheet(
     btHidState: HidState,
+    adapterEnabled: Boolean,
+    isHidRegistered: Boolean,
+    lastError: String?,
     pairedDevices: List<BluetoothDevice>,
     sensitivity: Float,
     scrollSpeed: Float,
     tapToClick: Boolean,
     naturalScroll: Boolean,
     hapticFeedback: Boolean,
+    scrollTickHaptics: Boolean,
+    leftHandedMode: Boolean,
+    pointerAcceleration: Boolean,
     onDiscoverable: () -> Unit,
     onConnectBt: (BluetoothDevice) -> Unit,
     onDisconnectBt: () -> Unit,
@@ -60,11 +68,15 @@ fun DevicesSheet(
     onTapToClickChange: (Boolean) -> Unit,
     onNaturalScrollChange: (Boolean) -> Unit,
     onHapticFeedbackChange: (Boolean) -> Unit,
+    onScrollTickHapticsChange: (Boolean) -> Unit,
+    onLeftHandedModeChange: (Boolean) -> Unit,
+    onPointerAccelerationChange: (Boolean) -> Unit,
     onOpenAdvancedSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var cursorSlider by remember { mutableFloatStateOf(sensitivity) }
     var scrollSlider by remember { mutableFloatStateOf(scrollSpeed) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     LaunchedEffect(sensitivity) { cursorSlider = sensitivity }
     LaunchedEffect(scrollSpeed) { scrollSlider = scrollSpeed }
 
@@ -83,9 +95,13 @@ fun DevicesSheet(
     val btDetailText = when (btHidState) {
         is HidState.Unavailable -> btHidState.reason
         HidState.Idle -> "Preparing Bluetooth HID profile…"
-        HidState.Registered -> "Pair your laptop or tap a saved device below."
+        HidState.Registered -> "Pair your host or tap a saved device below."
         is HidState.Connecting -> "Connecting to ${safeBtDeviceLabel(btHidState.device)}…"
         is HidState.Connected -> safeBtDeviceLabel(btHidState.device)
+    }
+
+    val connectedAddress = (btHidState as? HidState.Connected)?.let {
+        try { it.device.address } catch (_: Exception) { null }
     }
 
     AlertDialog(
@@ -115,37 +131,7 @@ fun DevicesSheet(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Session Status Diagnostics Card
-                CardContainer {
-                    val connectedBtName = (btHidState as? HidState.Connected)?.let {
-                        safeBtDeviceLabel(it.device)
-                    }
-                    Text(
-                        text = "Session Status",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PadLinkColors.TextPrimary
-                    )
-                    Text(
-                        text = "Transport: Bluetooth HID",
-                        fontSize = 11.sp,
-                        color = PadLinkColors.TextSecondary
-                    )
-                    if (connectedBtName != null) {
-                        Text(
-                            text = "Device: $connectedBtName",
-                            fontSize = 11.sp,
-                            color = PadLinkColors.TextSecondary
-                        )
-                    }
-                    Text(
-                        text = String.format(Locale.US, "Cursor speed: %.1fx", sensitivity),
-                        fontSize = 11.sp,
-                        color = PadLinkColors.TextSecondary
-                    )
-                }
-
-                // Bluetooth HID Card
+                // Bluetooth HID Multi-Device Quick Switch Card
                 CardContainer {
                     CardHeader("Bluetooth HID", btBadgeText, btBadgeColor)
                     Text(text = btDetailText, fontSize = 12.sp, color = PadLinkColors.TextSecondary)
@@ -175,22 +161,25 @@ fun DevicesSheet(
                     if (pairedDevices.isNotEmpty()) {
                         HorizontalDivider(color = PadLinkColors.HairlineBorder, thickness = 1.dp)
                         Text(
-                            text = "Paired PCs",
+                            text = "Paired Devices (1-Tap Switch)",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = PadLinkColors.TextSecondary
                         )
                         pairedDevices.forEach { device ->
+                            val devAddr = try { device.address } catch (_: Exception) { null }
+                            val isActive = devAddr != null && devAddr == connectedAddress
                             OutlinedButton(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = PadLinkColors.TextPrimary
+                                    containerColor = if (isActive) PadLinkColors.KeycapActiveBg else Color.Transparent,
+                                    contentColor = if (isActive) PadLinkColors.StatusBtCyan else PadLinkColors.TextPrimary
                                 ),
                                 onClick = { onConnectBt(device) }
                             ) {
                                 Text(
-                                    text = "Connect · ${safeBtDeviceLabel(device)}",
+                                    text = (if (isActive) "● " else "Connect · ") + safeBtDeviceLabel(device),
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -200,10 +189,55 @@ fun DevicesSheet(
                     }
 
                     Text(
-                        text = "Connect from here—don't tap your PC inside Android Bluetooth settings.",
+                        text = "Connect from here—don't tap your host inside Android Bluetooth settings.",
                         fontSize = 11.sp,
                         color = PadLinkColors.TextSecondary
                     )
+                }
+
+                // Expandable Diagnostics Card
+                CardContainer {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDiagnostics = !showDiagnostics },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Diagnostics",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PadLinkColors.TextPrimary
+                        )
+                        Text(
+                            text = if (showDiagnostics) "Hide" else "Show",
+                            fontSize = 11.sp,
+                            color = PadLinkColors.StatusBtCyan
+                        )
+                    }
+                    if (showDiagnostics) {
+                        Text(
+                            text = "Adapter: ${if (adapterEnabled) "Enabled" else "Disabled"}",
+                            fontSize = 11.sp,
+                            color = PadLinkColors.TextSecondary
+                        )
+                        Text(
+                            text = "HID Registered: ${if (isHidRegistered) "Yes" else "No"}",
+                            fontSize = 11.sp,
+                            color = PadLinkColors.TextSecondary
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Cursor speed: %.1fx", sensitivity),
+                            fontSize = 11.sp,
+                            color = PadLinkColors.TextSecondary
+                        )
+                        Text(
+                            text = "Last error: ${lastError ?: "None"}",
+                            fontSize = 11.sp,
+                            color = if (lastError != null) PadLinkColors.StatusAmber else PadLinkColors.TextSecondary
+                        )
+                    }
                 }
 
                 // Quick Preferences Card
@@ -251,7 +285,19 @@ fun DevicesSheet(
 
                     ToggleRow("Tap to click", tapToClick, onTapToClickChange)
                     ToggleRow("Natural scroll", naturalScroll, onNaturalScrollChange)
-                    ToggleRow("Haptic feedback", hapticFeedback, onHapticFeedbackChange)
+                    ToggleRow("Tap haptics", hapticFeedback, onHapticFeedbackChange)
+                    ToggleRow("Scroll tick haptics", scrollTickHaptics, onScrollTickHapticsChange)
+                    ToggleRow("Left-handed mode", leftHandedMode, onLeftHandedModeChange)
+                    ToggleRow("Pointer acceleration", pointerAcceleration, onPointerAccelerationChange)
+                }
+
+                // About / Privacy Card
+                CardContainer {
+                    Text(
+                        text = "Zero internet permissions · No companion PC software · No cloud or telemetry",
+                        fontSize = 11.sp,
+                        color = PadLinkColors.TextSecondary
+                    )
                 }
             }
         },

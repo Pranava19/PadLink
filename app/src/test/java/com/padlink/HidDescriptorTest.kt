@@ -1,6 +1,7 @@
-package com.padlink
+package com.padlink.transport.bt
 
-import com.padlink.transport.bt.HidDescriptor
+import com.padlink.core.input.KeyMap
+import com.padlink.data.OsMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,7 +11,6 @@ class HidDescriptorTest {
     @Test
     fun reportMapIsNonEmpty() {
         assertTrue("REPORT_MAP must not be empty", HidDescriptor.REPORT_MAP.isNotEmpty())
-        assertEquals(119, HidDescriptor.REPORT_MAP.size)
     }
 
     @Test
@@ -49,11 +49,11 @@ class HidDescriptorTest {
         assertEquals("Descriptor did not end on item boundary", map.size, index)
         assertEquals("Collection depth must return to 0", 0, depth)
         assertEquals("Open/close collection counts must match", openCount, closeCount)
-        assertEquals(3, openCount) // Keyboard app, Mouse app, Mouse physical
+        assertEquals(4, openCount) // Keyboard app, Mouse app, Mouse physical, Consumer app
     }
 
     @Test
-    fun declaresExpectedKeyboardAndMouseReportIds() {
+    fun declaresExpectedKeyboardMouseAndConsumerReportIds() {
         val map = HidDescriptor.REPORT_MAP
         val reportIds = mutableListOf<Int>()
         val usages = mutableListOf<Int>()
@@ -77,10 +77,22 @@ class HidDescriptorTest {
 
         assertEquals(1, HidDescriptor.KEYBOARD_ID)
         assertEquals(2, HidDescriptor.MOUSE_ID)
-        assertTrue("Missing keyboard Report ID", reportIds.contains(HidDescriptor.KEYBOARD_ID))
-        assertTrue("Missing mouse Report ID", reportIds.contains(HidDescriptor.MOUSE_ID))
-        assertEquals(listOf(HidDescriptor.KEYBOARD_ID, HidDescriptor.MOUSE_ID), reportIds)
+        assertEquals(3, HidDescriptor.CONSUMER_ID)
+        assertEquals(
+            listOf(HidDescriptor.KEYBOARD_ID, HidDescriptor.MOUSE_ID, HidDescriptor.CONSUMER_ID),
+            reportIds
+        )
         assertTrue("Missing keyboard usage (0x06)", usages.contains(0x06))
         assertTrue("Missing mouse usage (0x02)", usages.contains(0x02))
+        assertTrue("Missing consumer control usage (0x01)", usages.contains(0x01))
+        assertTrue("Missing Play/Pause (0xCD)", usages.contains(0xCD))
+        assertTrue("Missing Next Track (0xB5)", usages.contains(0xB5))
+        assertTrue("Missing Prev Track (0xB6)", usages.contains(0xB6))
+        assertTrue("Missing Volume Up (0xE9)", usages.contains(0xE9))
+        assertTrue("Missing Volume Down (0xEA)", usages.contains(0xEA))
+        assertTrue("Missing Mute (0xE2)", usages.contains(0xE2))
+        // Sanity check OS enum exists
+        assertEquals(3, OsMode.entries.size)
+        assertTrue(KeyMap.KEY_ESC > 0)
     }
 }

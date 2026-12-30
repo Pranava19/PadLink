@@ -53,6 +53,12 @@ class BtHidTransport(context: Context) : InputTransport {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val _isHidRegistered = MutableStateFlow(false)
+    val isHidRegistered: StateFlow<Boolean> = _isHidRegistered.asStateFlow()
+
     @Volatile
     private var adapter: BluetoothAdapter? = null
 
@@ -93,6 +99,7 @@ class BtHidTransport(context: Context) : InputTransport {
             )
             if (closed.get()) return
             isRegistered = registered
+            _isHidRegistered.value = registered
             if (registered) {
                 if (connectedDevice == null) {
                     updateHidState(HidState.Registered)
@@ -165,6 +172,7 @@ class BtHidTransport(context: Context) : InputTransport {
 
                     reportId == HidDescriptor.KEYBOARD_ID -> ByteArray(KEYBOARD_REPORT_SIZE)
                     reportId == HidDescriptor.MOUSE_ID -> ByteArray(MOUSE_REPORT_SIZE)
+                    reportId == HidDescriptor.CONSUMER_ID -> ByteArray(CONSUMER_REPORT_SIZE)
                     else -> null
                 }
                 if (data != null) {
@@ -251,7 +259,17 @@ class BtHidTransport(context: Context) : InputTransport {
                 }
 
                 is InputEvent.Scroll -> {
-                    sendMouseReport(activeMouseButtons, 0, 0, event.dy)
+                    sendMouseReport(activeMouseButtons, 0, 0, event.dy, event.dx)
+                }
+
+                is InputEvent.ConsumerTap -> {
+                    scope.launch {
+                        try {
+                            sendConsumerTap(event.mask)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "send(ConsumerTap) async Exception: ${e.message}", e)
+                        }
+                    }
                 }
 
                 is InputEvent.KeyTap -> {
@@ -332,11 +350,17 @@ class BtHidTransport(context: Context) : InputTransport {
         synchronized(keyLock) {
             sendKeyboardStateLocked(0)
         }
-        sendMouseReport(0, 0, 0, 0)
+        sendMouseReport(0, 0, 0, 0, 0)
+        sendConsumerReport(0)
     }
 
     private fun updateHidState(newState: HidState) {
         Log.d(TAG, "HidState -> $newState")
+        if (newState is HidState.Unavailable) {
+            _lastError.value = newState.reason
+        } else if (newState is HidState.Connected || newState is HidState.Registered) {
+            _lastError.value = null
+        }
         _hidState.value = newState
         _state.value = when (newState) {
             is HidState.Unavailable -> ConnectionState.Unavailable(newState.reason)
@@ -742,7 +766,61 @@ class BtHidTransport(context: Context) : InputTransport {
         }
     }
 
-    fun sendMouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int) {
+    fun isBluetoothEnabled(): Boolean {
+        return try {
+            adapter?.isEnabled == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun tryAutoReconnect(deviceAddress: String?): Boolean {
+        if (closed.get() || deviceAddress.isNullOrBlank()) return false
+        if (connectedDevice != null || _hidState.value is HidState.Connecting) return false
+        if (!isRegistered || !isBluetoothEnabled()) return false
+        val target = pairedDevices().firstOrNull { it.address.equals(deviceAddress, ignoreCase = true) }
+            ?: return false
+        Log.i(TAG, "Auto-reconnecting to last host ${safeDeviceName(target)}")
+        connect(target)
+        return true
+    }
+
+    fun sendConsumerReport(mask: Int) {
+        val hid = hidDevice ?: return
+        val device = connectedDevice ?: return
+        try {
+            if (hasMissingConnectPermission()) {
+                updateHidState(HidState.Unavailable("Bluetooth permission denied"))
+                return
+            }
+            val data = byteArrayOf(mask.toByte())
+            val sent = hid.sendReport(device, HidDescriptor.CONSUMER_ID, data)
+            if (!sent) {
+                Log.e(TAG, "sendReport(CONSUMER_ID) returned false (mask=$mask)")
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "sendConsumerReport SecurityException: ${e.message}", e)
+            updateHidState(HidState.Unavailable("Bluetooth permission denied"))
+        } catch (e: Exception) {
+            Log.e(TAG, "sendConsumerReport Exception: ${e.message}", e)
+            updateHidState(HidState.Unavailable(e.message ?: "Failed to send media report"))
+        }
+    }
+
+    suspend fun sendConsumerTap(mask: Int) {
+        try {
+            sendConsumerReport(mask)
+            delay(KEY_TAP_DELAY_MS)
+        } finally {
+            withContext(NonCancellable) {
+                sendConsumerReport(0)
+            }
+        }
+    }
+
+    fun sendMouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int, pan: Int = 0) {
         val hid = hidDevice ?: return
         val device = connectedDevice ?: return
         try {
@@ -753,26 +831,30 @@ class BtHidTransport(context: Context) : InputTransport {
             var remX = dx
             var remY = dy
             var remWheel = wheel
+            var remPan = pan
             synchronized(mouseBufferLock) {
                 do {
                     val stepX = remX.coerceIn(-MAX_MOUSE_DELTA, MAX_MOUSE_DELTA)
                     val stepY = remY.coerceIn(-MAX_MOUSE_DELTA, MAX_MOUSE_DELTA)
                     val stepWheel = remWheel.coerceIn(-MAX_MOUSE_DELTA, MAX_MOUSE_DELTA)
+                    val stepPan = remPan.coerceIn(-MAX_MOUSE_DELTA, MAX_MOUSE_DELTA)
                     mouseReportBuffer[0] = buttons.toByte()
                     mouseReportBuffer[1] = stepX.toByte()
                     mouseReportBuffer[2] = stepY.toByte()
                     mouseReportBuffer[3] = stepWheel.toByte()
+                    mouseReportBuffer[4] = stepPan.toByte()
                     val sent = hid.sendReport(device, HidDescriptor.MOUSE_ID, mouseReportBuffer)
                     if (!sent) {
                         Log.e(
                             TAG,
-                            "sendReport(MOUSE_ID) returned false (buttons=$buttons, dx=$stepX, dy=$stepY, wheel=$stepWheel, isRegistered=$isRegistered)"
+                            "sendReport(MOUSE_ID) returned false (buttons=$buttons, dx=$stepX, dy=$stepY, wheel=$stepWheel, pan=$stepPan, isRegistered=$isRegistered)"
                         )
                     }
                     remX -= stepX
                     remY -= stepY
                     remWheel -= stepWheel
-                } while (remX != 0 || remY != 0 || remWheel != 0)
+                    remPan -= stepPan
+                } while (remX != 0 || remY != 0 || remWheel != 0 || remPan != 0)
             }
         } catch (e: SecurityException) {
             Log.e(TAG, "sendMouseReport SecurityException: ${e.message}", e)
@@ -849,7 +931,8 @@ class BtHidTransport(context: Context) : InputTransport {
         private const val TAG = "PadLinkBT"
         private const val KEYBOARD_REPORT_SIZE = 8
         private const val MAX_ROLLOVER_KEYS = 6
-        private const val MOUSE_REPORT_SIZE = 4
+        private const val MOUSE_REPORT_SIZE = 5
+        private const val CONSUMER_REPORT_SIZE = 1
         private const val MAX_MOUSE_DELTA = 127
         private const val KEY_TAP_DELAY_MS = 10L
         private const val REGISTER_RETRY_DELAY_MS = 350L

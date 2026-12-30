@@ -60,6 +60,17 @@ class PadLinkService : Service() {
                 transportManager.state,
                 transportManager.btHidState
             ) { state, btHid ->
+                if (btHid is HidState.Connected) {
+                    val addr = try { btHid.device.address } catch (_: Exception) { null }
+                    if (!addr.isNullOrBlank()) {
+                        serviceScope.launch {
+                            try {
+                                settingsRepository.setLastDeviceAddress(addr)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
                 val detail = if (state is ConnectionState.Idle &&
                     btHid is HidState.Registered
                 ) {
@@ -70,6 +81,18 @@ class PadLinkService : Service() {
                 "BT: $detail"
             }.collect { statusText ->
                 updateNotification(statusText)
+            }
+        }
+    }
+
+    fun tryAutoReconnectLastDevice() {
+        serviceScope.launch {
+            try {
+                val lastAddr = settingsRepository.lastDeviceAddress.first()
+                if (!lastAddr.isNullOrBlank()) {
+                    transportManager.tryAutoReconnect(lastAddr)
+                }
+            } catch (_: Exception) {
             }
         }
     }
