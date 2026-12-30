@@ -4,7 +4,6 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.os.Build
 import android.view.InputDevice
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,7 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -80,8 +78,7 @@ private const val CURSOR_KEY_DELAY_MS = 25L
 
 private enum class PadLinkTab(val label: String) {
     MOUSE("Mouse"),
-    KEYBOARD("Keyboard"),
-    GAMEPAD("Gamepad")
+    KEYBOARD("Keyboard")
 }
 
 @Composable
@@ -241,9 +238,6 @@ fun TrackpadScreen(
         }
     }
 
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val fullScreenGamepad = activeTab == PadLinkTab.GAMEPAD && isLandscape
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = PadLinkColors.BgGraphite
@@ -254,87 +248,85 @@ fun TrackpadScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            if (!fullScreenGamepad) {
-                // Shared Top Action Bar
+            // Shared Top Action Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Live connection pill (opens Devices sheet)
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    // Live connection pill (opens Devices sheet)
-                    Row(
-                        modifier = Modifier
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .background(PadLinkColors.SurfaceMatte)
-                            .border(1.dp, PadLinkColors.HairlineBorder, CircleShape)
-                            .clickable {
-                                subtleHaptic()
-                                showDevicesDialog = true
-                            }
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
-                        Text(
-                            text = statusLabel,
-                            color = PadLinkColors.TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-
-                    // Subtle center page title
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = activeTab.label,
-                            color = PadLinkColors.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
-
-                    // Quick Reconnect button
-                    ChromeIconButton(
-                        size = 44.dp,
-                        onClick = {
-                            subtleHaptic()
-                            transportManager.reconnectBt()
-                        }
-                    ) { tint -> ReconnectVectorIcon(tint) }
-
-                    // Devices & Settings button
-                    ChromeIconButton(
-                        size = 44.dp,
-                        onClick = {
+                        .height(44.dp)
+                        .clip(CircleShape)
+                        .background(PadLinkColors.SurfaceMatte)
+                        .border(1.dp, PadLinkColors.HairlineBorder, CircleShape)
+                        .clickable {
                             subtleHaptic()
                             showDevicesDialog = true
                         }
-                    ) { tint -> GearVectorIcon(tint) }
-
-                    // Keep Screen On toggle button
-                    ChromeIconButton(
-                        size = 44.dp,
-                        active = savedKeepScreenOn,
-                        onClick = {
-                            subtleHaptic()
-                            scope.launch { settingsRepository.setKeepScreenOn(!savedKeepScreenOn) }
-                        }
-                    ) { tint -> SunVectorIcon(tint) }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                    Text(
+                        text = statusLabel,
+                        color = PadLinkColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
+
+                // Subtle center page title
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = activeTab.label,
+                        color = PadLinkColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+
+                // Quick Reconnect button
+                ChromeIconButton(
+                    size = 44.dp,
+                    onClick = {
+                        subtleHaptic()
+                        transportManager.reconnectBt()
+                    }
+                ) { tint -> ReconnectVectorIcon(tint) }
+
+                // Devices & Settings button
+                ChromeIconButton(
+                    size = 44.dp,
+                    onClick = {
+                        subtleHaptic()
+                        showDevicesDialog = true
+                    }
+                ) { tint -> GearVectorIcon(tint) }
+
+                // Keep Screen On toggle button
+                ChromeIconButton(
+                    size = 44.dp,
+                    active = savedKeepScreenOn,
+                    onClick = {
+                        subtleHaptic()
+                        scope.launch { settingsRepository.setKeepScreenOn(!savedKeepScreenOn) }
+                    }
+                ) { tint -> SunVectorIcon(tint) }
             }
 
             // Active page content
@@ -369,69 +361,43 @@ fun TrackpadScreen(
                             keyQueue.trySend(stroke to mods)
                         }
                     )
-
-                    PadLinkTab.GAMEPAD -> GamepadScreen(
-                        transportManager = transportManager,
-                        isConnected = isConnected,
-                        sensitivity = savedSensitivity,
-                        hapticEnabled = savedHapticFeedback,
-                        statusDotColor = statusDotColor,
-                        statusLabel = statusLabel,
-                        onExitGamepad = {
-                            subtleHaptic()
-                            activeTab = PadLinkTab.MOUSE
-                        }
-                    )
                 }
             }
 
-            if (!fullScreenGamepad) {
-                HorizontalDivider(color = PadLinkColors.HairlineBorder, thickness = 1.dp)
+            HorizontalDivider(color = PadLinkColors.HairlineBorder, thickness = 1.dp)
 
-                // Shared Bottom Navigation Bar (3 tabs: Mouse | Keyboard | Gamepad)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(62.dp)
-                        .background(PadLinkColors.SurfaceMatte)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BottomNavTab(
-                        label = PadLinkTab.MOUSE.label,
-                        selected = activeTab == PadLinkTab.MOUSE,
-                        compact = false,
-                        onClick = {
-                            subtleHaptic()
-                            activeTab = PadLinkTab.MOUSE
-                        },
-                        icon = { tint -> MouseTabIcon(tint) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    BottomNavTab(
-                        label = PadLinkTab.KEYBOARD.label,
-                        selected = activeTab == PadLinkTab.KEYBOARD,
-                        compact = false,
-                        onClick = {
-                            subtleHaptic()
-                            activeTab = PadLinkTab.KEYBOARD
-                        },
-                        icon = { tint -> KeyboardTabIcon(tint) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    BottomNavTab(
-                        label = PadLinkTab.GAMEPAD.label,
-                        selected = activeTab == PadLinkTab.GAMEPAD,
-                        compact = false,
-                        onClick = {
-                            subtleHaptic()
-                            activeTab = PadLinkTab.GAMEPAD
-                        },
-                        icon = { tint -> GamepadTabIcon(tint) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+            // Shared Bottom Navigation Bar (2 tabs: Mouse | Keyboard)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .background(PadLinkColors.SurfaceMatte)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                BottomNavTab(
+                    label = PadLinkTab.MOUSE.label,
+                    selected = activeTab == PadLinkTab.MOUSE,
+                    compact = false,
+                    onClick = {
+                        subtleHaptic()
+                        activeTab = PadLinkTab.MOUSE
+                    },
+                    icon = { tint -> MouseTabIcon(tint) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomNavTab(
+                    label = PadLinkTab.KEYBOARD.label,
+                    selected = activeTab == PadLinkTab.KEYBOARD,
+                    compact = false,
+                    onClick = {
+                        subtleHaptic()
+                        activeTab = PadLinkTab.KEYBOARD
+                    },
+                    icon = { tint -> KeyboardTabIcon(tint) },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -588,28 +554,6 @@ private fun KeyboardTabIcon(tint: Color) {
             strokeWidth = 1.6.dp.toPx(),
             cap = StrokeCap.Round
         )
-    }
-}
-
-@Composable
-private fun GamepadTabIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(18.dp)) {
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(size.width * 0.06f, size.height * 0.24f),
-            size = Size(size.width * 0.88f, size.height * 0.54f),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-            style = Stroke(width = 1.6.dp.toPx())
-        )
-        // Left D-pad cross
-        val cx = size.width * 0.30f
-        val cy = size.height * 0.51f
-        val arm = 2.6.dp.toPx()
-        drawLine(tint, Offset(cx - arm, cy), Offset(cx + arm, cy), 1.5.dp.toPx(), StrokeCap.Round)
-        drawLine(tint, Offset(cx, cy - arm), Offset(cx, cy + arm), 1.5.dp.toPx(), StrokeCap.Round)
-        // Right action dots
-        drawCircle(tint, 1.2.dp.toPx(), Offset(size.width * 0.66f, size.height * 0.44f))
-        drawCircle(tint, 1.2.dp.toPx(), Offset(size.width * 0.76f, size.height * 0.57f))
     }
 }
 
