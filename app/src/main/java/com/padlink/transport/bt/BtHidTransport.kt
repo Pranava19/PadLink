@@ -71,6 +71,11 @@ class BtHidTransport(context: Context) : InputTransport {
     @Volatile
     private var activeModifiers: Int = 0
 
+    // Tracks up to 6 simultaneous held keyboard usages (bytes 2..7) with pre-allocated buffer.
+    private val keyLock = Any()
+    private val heldKeys = LinkedHashSet<Byte>()
+    private val keyboardReportBuffer = ByteArray(KEYBOARD_REPORT_SIZE)
+
     // Coalesces consecutive MouseMove deltas if sendReport() is busy.
     private val pendingMouseDx = AtomicInteger(0)
     private val pendingMouseDy = AtomicInteger(0)
@@ -96,6 +101,7 @@ class BtHidTransport(context: Context) : InputTransport {
                 connectedDevice = null
                 activeMouseButtons = 0
                 activeModifiers = 0
+                synchronized(keyLock) { heldKeys.clear() }
                 updateHidState(HidState.Idle)
             }
         }
@@ -124,6 +130,7 @@ class BtHidTransport(context: Context) : InputTransport {
                             connectedDevice = null
                             activeMouseButtons = 0
                             activeModifiers = 0
+                            synchronized(keyLock) { heldKeys.clear() }
                             updateHidState(if (isRegistered) HidState.Registered else HidState.Idle)
                         }
                     }
@@ -259,10 +266,19 @@ class BtHidTransport(context: Context) : InputTransport {
                 }
 
                 is InputEvent.Key -> {
-                    if (event.down) {
-                        sendKeyReport(event.modifiers or activeModifiers, event.usage)
-                    } else {
-                        sendKeyReport(activeModifiers, 0)
+                    synchronized(keyLock) {
+                        val code = event.usage.toByte()
+                        if (event.down) {
+                            if (event.usage != 0 && heldKeys.size < MAX_ROLLOVER_KEYS) {
+                                heldKeys.add(code)
+                            }
+                            sendKeyboardStateLocked(event.modifiers or activeModifiers)
+                        } else {
+                            if (event.usage != 0) {
+                                heldKeys.remove(code)
+                            }
+                            sendKeyboardStateLocked(activeModifiers)
+                        }
                     }
                 }
 
@@ -273,7 +289,9 @@ class BtHidTransport(context: Context) : InputTransport {
                         activeModifiers and event.mask.inv()
                     }
                     activeModifiers = updated
-                    sendKeyReport(updated, 0)
+                    synchronized(keyLock) {
+                        sendKeyboardStateLocked(updated)
+                    }
                 }
             }
         } catch (e: SecurityException) {
@@ -307,8 +325,13 @@ class BtHidTransport(context: Context) : InputTransport {
         pendingMouseDy.set(0)
         activeMouseButtons = 0
         activeModifiers = 0
+        synchronized(keyLock) {
+            heldKeys.clear()
+        }
         if (connectedDevice == null || hidDevice == null) return
-        sendKeyReport(0, 0)
+        synchronized(keyLock) {
+            sendKeyboardStateLocked(0)
+        }
         sendMouseReport(0, 0, 0, 0)
     }
 
@@ -410,6 +433,7 @@ class BtHidTransport(context: Context) : InputTransport {
                         isRegistered = false
                         activeMouseButtons = 0
                         activeModifiers = 0
+                        synchronized(keyLock) { heldKeys.clear() }
                         updateHidState(HidState.Idle)
                     }
                 }
@@ -660,13 +684,60 @@ class BtHidTransport(context: Context) : InputTransport {
         }
     }
 
-    suspend fun sendKeyTap(usage: Int, modifiers: Int = 0) {
+    private fun sendKeyboardStateLocked(modifiers: Int) {
+        val hid = hidDevice ?: return
+        val device = connectedDevice ?: return
         try {
-            sendKeyReport(modifiers, usage)
+            if (hasMissingConnectPermission()) {
+                updateHidState(HidState.Unavailable("Bluetooth permission denied"))
+                return
+            }
+            keyboardReportBuffer[0] = modifiers.toByte()
+            keyboardReportBuffer[1] = 0
+            var slot = 2
+            for (usage in heldKeys) {
+                if (slot >= KEYBOARD_REPORT_SIZE) break
+                keyboardReportBuffer[slot] = usage
+                slot++
+            }
+            while (slot < KEYBOARD_REPORT_SIZE) {
+                keyboardReportBuffer[slot] = 0
+                slot++
+            }
+            val sent = hid.sendReport(device, HidDescriptor.KEYBOARD_ID, keyboardReportBuffer)
+            if (!sent) {
+                Log.e(
+                    TAG,
+                    "sendReport(KEYBOARD_ID) returned false (modifiers=$modifiers, held=${heldKeys.size}, isRegistered=$isRegistered)"
+                )
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "sendKeyboardStateLocked SecurityException: ${e.message}", e)
+            updateHidState(HidState.Unavailable("Bluetooth permission denied"))
+        } catch (e: Exception) {
+            Log.e(TAG, "sendKeyboardStateLocked Exception: ${e.message}", e)
+            updateHidState(HidState.Unavailable(e.message ?: "Failed to send keyboard report"))
+        }
+    }
+
+    suspend fun sendKeyTap(usage: Int, modifiers: Int = 0) {
+        val code = usage.toByte()
+        try {
+            synchronized(keyLock) {
+                if (usage != 0 && heldKeys.size < MAX_ROLLOVER_KEYS) {
+                    heldKeys.add(code)
+                }
+                sendKeyboardStateLocked(modifiers)
+            }
             delay(KEY_TAP_DELAY_MS)
         } finally {
             withContext(NonCancellable) {
-                sendKeyReport(0, 0)
+                synchronized(keyLock) {
+                    if (usage != 0) {
+                        heldKeys.remove(code)
+                    }
+                    sendKeyboardStateLocked(activeModifiers)
+                }
             }
         }
     }
@@ -733,6 +804,7 @@ class BtHidTransport(context: Context) : InputTransport {
         proxyRequested.set(false)
         activeMouseButtons = 0
         activeModifiers = 0
+        synchronized(keyLock) { heldKeys.clear() }
 
         if (hid != null) {
             safeUnregister(hid)
@@ -776,6 +848,7 @@ class BtHidTransport(context: Context) : InputTransport {
     companion object {
         private const val TAG = "PadLinkBT"
         private const val KEYBOARD_REPORT_SIZE = 8
+        private const val MAX_ROLLOVER_KEYS = 6
         private const val MOUSE_REPORT_SIZE = 4
         private const val MAX_MOUSE_DELTA = 127
         private const val KEY_TAP_DELAY_MS = 10L
