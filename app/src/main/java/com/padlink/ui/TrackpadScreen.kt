@@ -884,22 +884,6 @@ fun TrackpadScreen(
                 QuickChip("Shift", active = (activeModifiers and KeyMap.MOD_LSHIFT) != 0) {
                     toggleModifier(KeyMap.MOD_LSHIFT)
                 }
-                QuickChip("B") {
-                    KeyMap.charToStroke('b')?.let { sendQuickKey(it.usage, 0) }
-                }
-                QuickChip("N") {
-                    KeyMap.charToStroke('n')?.let { sendQuickKey(it.usage, 0) }
-                }
-                QuickChip("?") {
-                    KeyMap.charToStroke('?')?.let { sendQuickKey(it.usage, if (it.shift) KeyMap.MOD_LSHIFT else 0) }
-                }
-                QuickChip("<") {
-                    KeyMap.charToStroke('<')?.let { sendQuickKey(it.usage, if (it.shift) KeyMap.MOD_LSHIFT else 0) }
-                }
-                QuickChip(">") {
-                    KeyMap.charToStroke('>')?.let { sendQuickKey(it.usage, if (it.shift) KeyMap.MOD_LSHIFT else 0) }
-                }
-                QuickChip("Space") { sendQuickKey(KeyMap.KEY_SPACE, 0) }
                 QuickChip("Bksp") { sendQuickKey(KeyMap.KEY_BACKSPACE, 0) }
                 QuickChip("Enter") { sendQuickKey(KeyMap.KEY_ENTER, 0) }
                 QuickChip("Esc") { sendQuickKey(KeyMap.KEY_ESC, 0) }
