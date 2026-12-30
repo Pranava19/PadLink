@@ -57,20 +57,17 @@ class PadLinkService : Service() {
 
         serviceScope.launch {
             combine(
-                transportManager.activeTransport,
                 transportManager.state,
                 transportManager.btHidState
-            ) { active, state, btHid ->
-                val prefix = if (active == TransportMode.USB) "USB" else "BT"
-                val detail = if (active == TransportMode.BLUETOOTH &&
-                    state is ConnectionState.Idle &&
+            ) { state, btHid ->
+                val detail = if (state is ConnectionState.Idle &&
                     btHid is HidState.Registered
                 ) {
                     "Ready (pair laptop)"
                 } else {
                     formatConnectionState(state)
                 }
-                "$prefix: $detail"
+                "BT: $detail"
             }.collect { statusText ->
                 updateNotification(statusText)
             }

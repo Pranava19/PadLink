@@ -37,7 +37,7 @@ class SettingsRepository(private val context: Context) {
 
     val transportMode: Flow<TransportMode> = safeData.map { prefs ->
         val raw = prefs[KEY_TRANSPORT_MODE]
-        TransportMode.entries.firstOrNull { it.name == raw } ?: TransportMode.AUTO
+        TransportMode.entries.firstOrNull { it.name == raw } ?: TransportMode.BLUETOOTH
     }
 
     val quickKeys: Flow<List<String>> = safeData.map { prefs ->

@@ -39,17 +39,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.padlink.core.transport.ConnectionState
-import com.padlink.core.transport.TransportMode
 import com.padlink.transport.bt.HidState
 import com.padlink.ui.theme.PadLinkColors
 import java.util.Locale
 
 @Composable
 fun DevicesSheet(
-    activeTransport: TransportMode,
     btHidState: HidState,
-    usbState: ConnectionState,
     pairedDevices: List<BluetoothDevice>,
     sensitivity: Float,
     scrollSpeed: Float,
@@ -59,7 +55,6 @@ fun DevicesSheet(
     onDiscoverable: () -> Unit,
     onConnectBt: (BluetoothDevice) -> Unit,
     onDisconnectBt: () -> Unit,
-    onReconnectUsb: () -> Unit,
     onSensitivityChange: (Float) -> Unit,
     onScrollSpeedChange: (Float) -> Unit,
     onTapToClickChange: (Boolean) -> Unit,
@@ -93,24 +88,6 @@ fun DevicesSheet(
         is HidState.Connected -> safeBtDeviceLabel(btHidState.device)
     }
 
-    val usbBadgeColor = when (usbState) {
-        is ConnectionState.Connected -> PadLinkColors.StatusUsbEmerald
-        ConnectionState.Connecting -> PadLinkColors.StatusAmber
-        else -> PadLinkColors.StatusSlate
-    }
-    val usbBadgeText = when (usbState) {
-        is ConnectionState.Connected -> "Connected"
-        ConnectionState.Connecting -> "Connecting"
-        ConnectionState.Idle -> "Idle"
-        is ConnectionState.Unavailable -> "Offline"
-    }
-    val usbDetailText = when (usbState) {
-        is ConnectionState.Connected -> usbState.label
-        ConnectionState.Connecting -> "Connecting over USB tunnel…"
-        ConnectionState.Idle -> "Ready for wired USB connection."
-        is ConnectionState.Unavailable -> usbState.reason
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PadLinkColors.BgGraphite,
@@ -140,11 +117,6 @@ fun DevicesSheet(
             ) {
                 // Session Status Diagnostics Card
                 CardContainer {
-                    val activeLabel = if (activeTransport == TransportMode.USB) {
-                        "USB TCP 127.0.0.1:5555"
-                    } else {
-                        "BT HID"
-                    }
                     val connectedBtName = (btHidState as? HidState.Connected)?.let {
                         safeBtDeviceLabel(it.device)
                     }
@@ -155,7 +127,7 @@ fun DevicesSheet(
                         color = PadLinkColors.TextPrimary
                     )
                     Text(
-                        text = "Transport: $activeLabel",
+                        text = "Transport: Bluetooth HID",
                         fontSize = 11.sp,
                         color = PadLinkColors.TextSecondary
                     )
@@ -177,14 +149,6 @@ fun DevicesSheet(
                 CardContainer {
                     CardHeader("Bluetooth HID", btBadgeText, btBadgeColor)
                     Text(text = btDetailText, fontSize = 12.sp, color = PadLinkColors.TextSecondary)
-
-                    if (btHidState is HidState.Unavailable) {
-                        Text(
-                            text = "USB mode remains available whenever plugged in.",
-                            fontSize = 11.sp,
-                            color = PadLinkColors.StatusBtCyan
-                        )
-                    }
 
                     Button(
                         modifier = Modifier.fillMaxWidth(),
@@ -240,23 +204,6 @@ fun DevicesSheet(
                         fontSize = 11.sp,
                         color = PadLinkColors.TextSecondary
                     )
-                }
-
-                // Wired USB Card
-                CardContainer {
-                    CardHeader("Wired USB", usbBadgeText, usbBadgeColor)
-                    Text(text = usbDetailText, fontSize = 12.sp, color = PadLinkColors.TextSecondary)
-                    Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PadLinkColors.KeycapElevated,
-                            contentColor = PadLinkColors.TextPrimary
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        onClick = onReconnectUsb
-                    ) {
-                        Text("Reconnect USB", fontSize = 12.sp)
-                    }
                 }
 
                 // Quick Preferences Card

@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -42,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.padlink.core.input.KeyMap
-import com.padlink.core.transport.TransportMode
 import java.util.Locale
 
 private val SettingsBg = Color(0xFF121316)
@@ -58,12 +56,9 @@ private val SettingsError = Color(0xFFEF5350)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
-    transportMode: TransportMode,
     sensitivity: Float,
     quickKeys: List<String>,
     draftMode: Boolean,
-    onSelectTransportMode: (TransportMode) -> Unit,
-    onReconnectUsb: () -> Unit,
     onSensitivityChange: (Float) -> Unit,
     onQuickKeysChange: (List<String>) -> Unit,
     onDraftModeChange: (Boolean) -> Unit,
@@ -116,46 +111,19 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 // Transport mode
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Transport Mode",
                         color = SettingsText,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(SettingsChipBg)
-                            .border(1.dp, SettingsBorder, RoundedCornerShape(8.dp))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        TransportMode.entries.forEach { mode ->
-                            val label = when (mode) {
-                                TransportMode.AUTO -> "AUTO"
-                                TransportMode.BLUETOOTH -> "BLUETOOTH"
-                                TransportMode.USB -> "USB"
-                            }
-                            SettingsSegment(
-                                label = label,
-                                selected = transportMode == mode,
-                                onClick = { onSelectTransportMode(mode) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    if (transportMode == TransportMode.USB || transportMode == TransportMode.AUTO) {
-                        OutlinedButton(
-                            onClick = onReconnectUsb,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(text = "Reconnect USB", color = SettingsText)
-                        }
-                    }
+                    Text(
+                        text = "Bluetooth HID only",
+                        color = SettingsAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
                 HorizontalDivider(color = SettingsBorder, thickness = 1.dp)

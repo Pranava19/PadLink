@@ -66,7 +66,6 @@ import com.padlink.core.input.KeyMap
 import com.padlink.core.input.KeyStroke
 import com.padlink.core.transport.ConnectionState
 import com.padlink.core.transport.TransportManager
-import com.padlink.core.transport.TransportMode
 import com.padlink.data.SettingsRepository
 import com.padlink.transport.bt.HidState
 import com.padlink.ui.theme.PadLinkColors
@@ -98,18 +97,13 @@ fun TrackpadScreen(
     val scope = rememberCoroutineScope()
 
     val connectionState by transportManager.state.collectAsStateWithLifecycle()
-    val activeTransport by transportManager.activeTransport.collectAsStateWithLifecycle()
     val btHidState by transportManager.btHidState.collectAsStateWithLifecycle()
-    val usbState by transportManager.usbState.collectAsStateWithLifecycle()
 
     val savedSensitivity by settingsRepository.sensitivity.collectAsStateWithLifecycle(
         initialValue = SettingsRepository.DEFAULT_SENSITIVITY
     )
     val savedScrollSpeed by settingsRepository.scrollSpeed.collectAsStateWithLifecycle(
         initialValue = SettingsRepository.DEFAULT_SCROLL_SPEED
-    )
-    val savedTransportMode by settingsRepository.transportMode.collectAsStateWithLifecycle(
-        initialValue = TransportMode.AUTO
     )
     val savedQuickKeys by settingsRepository.quickKeys.collectAsStateWithLifecycle(
         initialValue = SettingsRepository.DEFAULT_QUICK_KEYS
@@ -204,15 +198,9 @@ fun TrackpadScreen(
 
     if (showSettings) {
         SettingsScreen(
-            transportMode = savedTransportMode,
             sensitivity = savedSensitivity,
             quickKeys = savedQuickKeys,
             draftMode = savedDraftMode,
-            onSelectTransportMode = { mode ->
-                transportManager.setMode(mode)
-                scope.launch { settingsRepository.setTransportMode(mode) }
-            },
-            onReconnectUsb = { transportManager.reconnectUsb() },
             onSensitivityChange = { value ->
                 scope.launch { settingsRepository.setSensitivity(value) }
             },
@@ -228,13 +216,10 @@ fun TrackpadScreen(
         return
     }
 
-    val isBtReady = activeTransport == TransportMode.BLUETOOTH &&
-        connectionState is ConnectionState.Idle &&
+    val isBtReady = connectionState is ConnectionState.Idle &&
         btHidState is HidState.Registered
 
     val statusDotColor = when {
-        connectionState is ConnectionState.Connected && activeTransport == TransportMode.USB ->
-            PadLinkColors.StatusUsbEmerald
         connectionState is ConnectionState.Connected ->
             PadLinkColors.StatusBtCyan
         connectionState is ConnectionState.Connecting || isBtReady ->
@@ -244,14 +229,10 @@ fun TrackpadScreen(
     }
 
     val statusLabel = when (connectionState) {
-        is ConnectionState.Connected ->
-            if (activeTransport == TransportMode.USB) "USB" else "BT"
-        ConnectionState.Connecting ->
-            if (activeTransport == TransportMode.USB) "USB…" else "BT…"
-        ConnectionState.Idle ->
-            if (isBtReady) "BT Ready" else "Offline"
-        is ConnectionState.Unavailable ->
-            "Offline"
+        is ConnectionState.Connected -> "BT"
+        ConnectionState.Connecting -> "BT…"
+        ConnectionState.Idle -> if (isBtReady) "BT Ready" else "Offline"
+        is ConnectionState.Unavailable -> "Offline"
     }
 
     val subtleHaptic = {
@@ -312,17 +293,13 @@ fun TrackpadScreen(
                         )
                     }
 
-                    // Subtle center page title / USB low-latency badge
+                    // Subtle center page title
                     Box(
                         modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (activeTransport == TransportMode.USB && isConnected) {
-                                "USB · Low Latency"
-                            } else {
-                                activeTab.label
-                            },
+                            text = activeTab.label,
                             color = PadLinkColors.TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -335,11 +312,7 @@ fun TrackpadScreen(
                         size = 44.dp,
                         onClick = {
                             subtleHaptic()
-                            if (activeTransport == TransportMode.USB) {
-                                transportManager.reconnectUsb()
-                            } else {
-                                transportManager.reconnectBt()
-                            }
+                            transportManager.reconnectBt()
                         }
                     ) { tint -> ReconnectVectorIcon(tint) }
 
@@ -373,7 +346,6 @@ fun TrackpadScreen(
                 when (activeTab) {
                     PadLinkTab.MOUSE -> MouseScreen(
                         transportManager = transportManager,
-                        activeTransport = activeTransport,
                         isConnected = isConnected,
                         sensitivity = savedSensitivity,
                         scrollSpeed = savedScrollSpeed,
@@ -466,9 +438,7 @@ fun TrackpadScreen(
 
     if (showDevicesDialog) {
         DevicesSheet(
-            activeTransport = activeTransport,
             btHidState = btHidState,
-            usbState = usbState,
             pairedDevices = pairedDevices,
             sensitivity = savedSensitivity,
             scrollSpeed = savedScrollSpeed,
@@ -492,7 +462,6 @@ fun TrackpadScreen(
                 showDevicesDialog = false
             },
             onDisconnectBt = { transportManager.disconnectBt() },
-            onReconnectUsb = { transportManager.reconnectUsb() },
             onSensitivityChange = { value ->
                 scope.launch { settingsRepository.setSensitivity(value) }
             },

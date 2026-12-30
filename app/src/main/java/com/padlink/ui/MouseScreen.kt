@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.padlink.core.input.InputEvent
 import com.padlink.core.transport.TransportManager
-import com.padlink.core.transport.TransportMode
 import com.padlink.ui.theme.PadLinkColors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -66,7 +65,6 @@ private val SPEED_PRESETS = listOf(0.5f to "0.5x", 1.0f to "1x", 1.5f to "1.5x",
 @Composable
 fun MouseScreen(
     transportManager: TransportManager,
-    activeTransport: TransportMode,
     isConnected: Boolean,
     sensitivity: Float,
     scrollSpeed: Float,
@@ -101,8 +99,6 @@ fun MouseScreen(
 
     val activeTrackpadBorder = when {
         !isTrackpadTouched -> PadLinkColors.HairlineBorder
-        isConnected && activeTransport == TransportMode.USB ->
-            PadLinkColors.StatusUsbEmerald.copy(alpha = 0.6f)
         isConnected -> PadLinkColors.StatusBtCyan.copy(alpha = 0.6f)
         else -> PadLinkColors.TouchBorderFallback
     }
