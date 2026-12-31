@@ -2,10 +2,13 @@ package com.padlink.ui
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.InputDevice
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -40,6 +43,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -136,6 +144,7 @@ fun TrackpadScreen(
     val focusRequester = remember { FocusRequester() }
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val longPressTimeoutMs = LocalViewConfiguration.current.longPressTimeoutMillis
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val connectionState by transportManager.state.collectAsStateWithLifecycle()
     val btHidState by transportManager.btHidState.collectAsStateWithLifecycle()
@@ -388,6 +397,79 @@ fun TrackpadScreen(
         }
     }
 
+    val handlePaste: () -> Unit = {
+        subtleHaptic()
+        try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = clipboard?.primaryClip
+            val desc = clipboard?.primaryClipDescription
+            if (clip == null || clip.itemCount == 0) {
+                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+            } else {
+                val item = clip.getItemAt(0)
+                val mime = desc?.let { if (it.mimeTypeCount > 0) it.getMimeType(0) else null }
+                val hasImageMime = desc?.hasMimeType("image/*") == true || mime?.startsWith("image/") == true
+                val imageUri = item.uri
+                val resolverType = if (imageUri != null) {
+                    try { context.contentResolver.getType(imageUri) } catch (_: Exception) { null }
+                } else null
+                val isImage = hasImageMime || resolverType?.startsWith("image/") == true
+
+                if (isImage) {
+                    scope.launch {
+                        if (imageUri != null) {
+                            val result = snackbarHostState.showSnackbar(
+                                message = "Bluetooth HID supports text only. Share image?",
+                                actionLabel = "Share",
+                                duration = SnackbarDuration.Short
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                try {
+                                    val shareType = resolverType?.takeIf { it.startsWith("image/") }
+                                        ?: mime?.takeIf { it.startsWith("image/") }
+                                        ?: "image/*"
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = shareType
+                                        putExtra(Intent.EXTRA_STREAM, imageUri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share image"))
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "No app available to share image", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } else {
+                            snackbarHostState.showSnackbar(
+                                message = "Bluetooth HID supports text only.",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    }
+                } else {
+                    val pastedText = item.coerceToText(context)?.toString().orEmpty()
+                    when {
+                        pastedText.isEmpty() ->
+                            Toast.makeText(context, "Clipboard has no text", Toast.LENGTH_SHORT).show()
+                        !currentConnected ->
+                            Toast.makeText(context, "Connect to a Bluetooth host first", Toast.LENGTH_SHORT).show()
+                        else -> {
+                            for (ch in pastedText) {
+                                val stroke = if (ch == '\n' || ch == '\r') {
+                                    KeyStroke(KeyMap.KEY_ENTER, false)
+                                } else {
+                                    KeyMap.charToStroke(ch) ?: continue
+                                }
+                                keyQueue.trySend(stroke to (if (stroke.shift) KeyMap.MOD_LSHIFT else 0))
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            Toast.makeText(context, "Unable to read clipboard", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val activeTrackpadBorder = when {
         !isTrackpadTouched -> PadLinkColors.HairlineBorder
         isConnected -> PadLinkColors.StatusBtCyan.copy(alpha = 0.6f)
@@ -399,7 +481,18 @@ fun TrackpadScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = PadLinkColors.BgGraphite
+        containerColor = PadLinkColors.BgGraphite,
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = PadLinkColors.SurfaceMatte,
+                    contentColor = PadLinkColors.TextPrimary,
+                    actionColor = PadLinkColors.StatusBtCyan,
+                    shape = RoundedCornerShape(10.dp)
+                )
+            }
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -446,6 +539,26 @@ fun TrackpadScreen(
                 }
 
                 Box(modifier = Modifier.weight(1f))
+
+                // One-tap Paste (types text over BT HID; offers share sheet for images)
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PadLinkColors.SurfaceMatte)
+                        .border(1.dp, PadLinkColors.HairlineBorder, RoundedCornerShape(10.dp))
+                        .clickable(onClick = handlePaste)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Paste",
+                        color = PadLinkColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
 
                 ChromeIconButton(36.dp, active = imeVisible, onClick = {
                     subtleHaptic()
