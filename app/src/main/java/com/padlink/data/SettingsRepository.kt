@@ -105,6 +105,10 @@ class SettingsRepository(private val context: Context) {
         prefs[KEY_KEEP_SCREEN_ON] ?: true
     }
 
+    val oledDimMode: Flow<Boolean> = safeData.map { prefs ->
+        prefs[KEY_OLED_DIM_MODE] ?: false
+    }
+
     val lastDeviceAddress: Flow<String?> = safeData.map { prefs ->
         prefs[KEY_LAST_DEVICE_ADDRESS]?.takeIf { it.isNotBlank() }
     }
@@ -185,6 +189,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         dataStore.edit { prefs -> prefs[KEY_KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setOledDimMode(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_OLED_DIM_MODE] = enabled }
     }
 
     suspend fun setLastDeviceAddress(address: String?) {
@@ -285,6 +293,7 @@ class SettingsRepository(private val context: Context) {
         private val KEY_HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         private val KEY_SCROLL_TICK_HAPTICS = booleanPreferencesKey("scroll_tick_haptics")
         private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        private val KEY_OLED_DIM_MODE = booleanPreferencesKey("oled_dim_mode")
         private val KEY_LAST_DEVICE_ADDRESS = stringPreferencesKey("last_device_address")
         private val KEY_OS_MODE = stringPreferencesKey("os_mode")
         private val KEY_LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")

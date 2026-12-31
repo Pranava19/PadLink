@@ -8,12 +8,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -166,6 +171,7 @@ fun TrackpadScreen(
     val savedHapticFeedback by settingsRepository.hapticFeedback.collectAsStateWithLifecycle(true)
     val savedScrollTickHaptics by settingsRepository.scrollTickHaptics.collectAsStateWithLifecycle(true)
     val savedKeepScreenOn by settingsRepository.keepScreenOn.collectAsStateWithLifecycle(true)
+    val savedOledDimMode by settingsRepository.oledDimMode.collectAsStateWithLifecycle(false)
     val savedOsMode by settingsRepository.osMode.collectAsStateWithLifecycle(OsMode.WINDOWS)
     val savedMacros by settingsRepository.macros.collectAsStateWithLifecycle(SettingsRepository.defaultMacrosForOs(OsMode.WINDOWS))
     val savedLeftHanded by settingsRepository.leftHandedMode.collectAsStateWithLifecycle(false)
@@ -194,6 +200,9 @@ fun TrackpadScreen(
     var showMacroPad by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateCheckStatus by remember { mutableStateOf<String?>(null) }
+    var scrollInertiaJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(Unit) {
         availableUpdate = UpdateChecker.checkForUpdate()
@@ -223,6 +232,7 @@ fun TrackpadScreen(
 
     DisposableEffect(transportManager) {
         onDispose {
+            scrollInertiaJob?.cancel()
             dragLocked = false
             try {
                 transportManager.releaseAll()
@@ -313,7 +323,10 @@ fun TrackpadScreen(
             tapHaptics = savedHapticFeedback,
             scrollTickHaptics = savedScrollTickHaptics,
             keepScreenOn = savedKeepScreenOn,
+            oledDimMode = savedOledDimMode,
             draftMode = savedDraftMode,
+            updateCheckStatus = updateCheckStatus,
+            isCheckingUpdates = isCheckingUpdates,
             onOsModeChange = { scope.launch { settingsRepository.setOsMode(it) } },
             onSensitivityChange = { scope.launch { settingsRepository.setSensitivity(it) } },
             onLeftHandedModeChange = { scope.launch { settingsRepository.setLeftHandedMode(it) } },
@@ -323,9 +336,27 @@ fun TrackpadScreen(
             onTapHapticsChange = { scope.launch { settingsRepository.setHapticFeedback(it) } },
             onScrollTickHapticsChange = { scope.launch { settingsRepository.setScrollTickHaptics(it) } },
             onKeepScreenOnChange = { scope.launch { settingsRepository.setKeepScreenOn(it) } },
+            onOledDimModeChange = { scope.launch { settingsRepository.setOledDimMode(it) } },
             onDraftModeChange = {
                 draftMode = it
                 scope.launch { settingsRepository.setDraftMode(it) }
+            },
+            onCheckForUpdates = {
+                if (!isCheckingUpdates) {
+                    isCheckingUpdates = true
+                    updateCheckStatus = null
+                    scope.launch {
+                        val found = UpdateChecker.checkForUpdate()
+                        isCheckingUpdates = false
+                        if (found != null) {
+                            availableUpdate = found
+                            updateCheckStatus = "Update available: ${found.versionTag}"
+                            showSettings = false
+                        } else {
+                            updateCheckStatus = "You're up to date"
+                        }
+                    }
+                }
             },
             onShowOnboarding = {
                 showSettings = false
@@ -345,14 +376,43 @@ fun TrackpadScreen(
     }
     val statusLabel = when (connectionState) {
         is ConnectionState.Connected -> "BT"
-        ConnectionState.Connecting -> "BT…"
+        ConnectionState.Connecting -> "Connecting…"
         ConnectionState.Idle -> if (isBtReady) "BT Ready" else "Offline"
         is ConnectionState.Unavailable -> "Offline"
     }
 
+    val isConnecting = connectionState is ConnectionState.Connecting
+    val pulseTransition = rememberInfiniteTransition(label = "bt_dot_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.28f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 600),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bt_dot_alpha"
+    )
+    val effectiveDotAlpha = if (isConnecting) pulseAlpha else 1f
+
+    val bgColor = if (savedOledDimMode) Color.Black else PadLinkColors.BgGraphite
+    val surfaceColor = if (savedOledDimMode) Color(0xFF0A0B0D) else PadLinkColors.SurfaceMatte
+    val borderColor = if (savedOledDimMode) Color(0xFF15181E) else PadLinkColors.HairlineBorder
+
     val subtleHaptic = {
         if (savedHapticFeedback) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
+    val keyClickHaptic = {
+        if (currentHapticEnabled) {
+            hostView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+    }
+
+    val scrollTickHaptic = {
+        if (currentScrollTickHaptics) {
+            hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
     }
 
@@ -485,8 +545,8 @@ fun TrackpadScreen(
     }
 
     val activeTrackpadBorder = when {
-        !isTrackpadTouched -> PadLinkColors.HairlineBorder
-        isConnected -> PadLinkColors.StatusBtCyan.copy(alpha = 0.6f)
+        !isTrackpadTouched -> borderColor
+        isConnected -> PadLinkColors.StatusBtCyan.copy(alpha = if (savedOledDimMode) 0.4f else 0.6f)
         else -> PadLinkColors.TouchBorderFallback
     }
 
@@ -495,7 +555,7 @@ fun TrackpadScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = PadLinkColors.BgGraphite,
+        containerColor = bgColor,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
@@ -541,7 +601,7 @@ fun TrackpadScreen(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(statusDotColor)
+                            .background(statusDotColor.copy(alpha = effectiveDotAlpha))
                     )
                     Text(
                         text = statusLabel,
@@ -631,9 +691,7 @@ fun TrackpadScreen(
                                             val notch = remScroll.toInt()
                                             if (notch != 0) {
                                                 remScroll -= notch
-                                                if (currentScrollTickHaptics) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
+                                                scrollTickHaptic()
                                                 safeSend {
                                                     transportManager.send(InputEvent.Scroll(notch))
                                                 }
@@ -676,15 +734,19 @@ fun TrackpadScreen(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(PadLinkColors.SurfaceMatte)
+                        .background(surfaceColor)
                         .border(1.dp, activeTrackpadBorder, RoundedCornerShape(18.dp))
                         .pointerInput(transportManager, touchSlop, longPressTimeoutMs) {
                             awaitEachGesture {
                                 val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                scrollInertiaJob?.cancel()
+                                scrollInertiaJob = null
                                 isTrackpadTouched = true
                                 val tapPos = firstDown.position
                                 val gestureStartMs = firstDown.uptimeMillis
                                 var lastUptimeMs = firstDown.uptimeMillis
+                                var lastScrollTimeMs = firstDown.uptimeMillis
+                                var scrollVelNotchPerFrame = 0f
                                 var maxPointers = 1
                                 var totalMove = 0f
                                 var hasMoved = false
@@ -824,13 +886,20 @@ fun TrackpadScreen(
                                                     if (isScrolling && currentConnected) {
                                                         val dir = if (currentNaturalScroll) 1f else -1f
                                                         val pxPerNotch = BASE_SCROLL_PX_PER_NOTCH / currentScrollSpeed
-                                                        remScrollY += (avgDy * dir) / pxPerNotch
-                                                        remScrollX += (-avgDx * dir) / pxPerNotch
+                                                        val notchStepY = (avgDy * dir) / pxPerNotch
+                                                        val notchStepX = (-avgDx * dir) / pxPerNotch
+                                                        val dt = (lastUptimeMs - lastScrollTimeMs).coerceAtLeast(1L).toFloat()
+                                                        lastScrollTimeMs = lastUptimeMs
+                                                        val instantVel = (notchStepY / dt) * 16f
+                                                        scrollVelNotchPerFrame = scrollVelNotchPerFrame * 0.5f + instantVel * 0.5f
+                                                        remScrollY += notchStepY
+                                                        remScrollX += notchStepX
                                                         val vNotch = remScrollY.toInt()
                                                         val hNotch = remScrollX.toInt()
                                                         if (vNotch != 0 || hNotch != 0) {
                                                             remScrollY -= vNotch
                                                             remScrollX -= hNotch
+                                                            scrollTickHaptic()
                                                             safeSend {
                                                                 transportManager.send(InputEvent.Scroll(dy = vNotch, dx = hNotch))
                                                             }
@@ -855,6 +924,26 @@ fun TrackpadScreen(
                                             transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, false))
                                         }
                                     }
+                                    // Gentle 2-finger scroll inertia deceleration on release
+                                    if (isScrolling && currentConnected && abs(scrollVelNotchPerFrame) > 0.25f) {
+                                        val initialVel = scrollVelNotchPerFrame.coerceIn(-4f, 4f)
+                                        scrollInertiaJob = scope.launch {
+                                            var vel = initialVel
+                                            var acc = 0f
+                                            while (currentConnected && abs(vel) > 0.12f) {
+                                                delay(16L)
+                                                acc += vel
+                                                val notch = acc.toInt()
+                                                if (notch != 0) {
+                                                    acc -= notch
+                                                    safeSend {
+                                                        transportManager.send(InputEvent.Scroll(dy = notch, dx = 0))
+                                                    }
+                                                }
+                                                vel *= 0.86f
+                                            }
+                                        }
+                                    }
                                 }
 
                                 val durationMs = lastUptimeMs - gestureStartMs
@@ -865,9 +954,7 @@ fun TrackpadScreen(
                                 ) {
                                     when {
                                         maxPointers == 1 && !hasMoved -> {
-                                            if (currentHapticEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
+                                            keyClickHaptic()
                                             triggerRipple(tapPos)
                                             safeSend {
                                                 transportManager.send(InputEvent.MouseButton(LEFT_BUTTON, true))
@@ -876,9 +963,7 @@ fun TrackpadScreen(
                                         }
 
                                         maxPointers == 2 && !isScrolling -> {
-                                            if (currentHapticEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
+                                            keyClickHaptic()
                                             triggerRipple(tapPos)
                                             val btn = if (currentTwoFingerAction == TwoFingerTapAction.MIDDLE_CLICK) {
                                                 MIDDLE_BUTTON
@@ -890,9 +975,7 @@ fun TrackpadScreen(
                                         }
 
                                         maxPointers == 3 && !isScrolling -> {
-                                            if (currentHapticEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
+                                            keyClickHaptic()
                                             triggerRipple(tapPos)
                                             handleThreeFingerTap()
                                         }
@@ -936,18 +1019,23 @@ fun TrackpadScreen(
                     }
 
                     val hintAlpha by animateFloatAsState(
-                        targetValue = if (isTrackpadTouched) 0f else 0.36f,
+                        targetValue = if (isTrackpadTouched) 0f else if (pairedDevices.isEmpty() && !isConnected) 0.58f else 0.36f,
                         animationSpec = tween(durationMillis = 140),
                         label = "trackpad_hint_alpha"
                     )
                     Text(
-                        text = if (isConnected) "Trackpad · Pinch zoom · 2-finger scroll" else "Tap BT pill to connect",
+                        text = when {
+                            isConnected -> "Trackpad · Pinch zoom · 2-finger scroll"
+                            pairedDevices.isEmpty() -> "Tap BT to pair a laptop"
+                            else -> "Tap BT pill to connect"
+                        },
                         color = PadLinkColors.TextSecondary.copy(alpha = hintAlpha),
-                        fontSize = 11.sp,
+                        fontSize = if (pairedDevices.isEmpty() && !isConnected) 13.sp else 11.sp,
+                        fontWeight = if (pairedDevices.isEmpty() && !isConnected) FontWeight.Medium else FontWeight.Normal,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 10.dp)
+                            .align(if (pairedDevices.isEmpty() && !isConnected) Alignment.Center else Alignment.BottomCenter)
+                            .padding(bottom = if (pairedDevices.isEmpty() && !isConnected) 0.dp else 10.dp)
                     )
                 }
 
@@ -1450,7 +1538,7 @@ private fun UnifiedMouseButton(
     onPressedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
+    val hostView = LocalView.current
     val currentConnected by rememberUpdatedState(isConnected)
     val currentSendEvent by rememberUpdatedState(onSendEvent)
     val currentHaptic by rememberUpdatedState(hapticEnabled)
@@ -1476,7 +1564,7 @@ private fun UnifiedMouseButton(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     onPressedChange(true)
-                    if (currentHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (currentHaptic) hostView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     if (currentConnected) safeSend { currentSendEvent(InputEvent.MouseButton(buttonBit, true)) }
                     try {
                         waitForUpOrCancellation()
@@ -1510,20 +1598,33 @@ private fun QuickChip(
             .clip(RoundedCornerShape(9.dp))
             .background(if (active) PadLinkColors.KeycapActiveBg else PadLinkColors.SurfaceMatte)
             .border(
-                1.dp,
+                if (active) 1.2.dp else 1.dp,
                 if (active) PadLinkColors.StatusBtCyan else PadLinkColors.HairlineBorder,
                 RoundedCornerShape(9.dp)
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            color = if (active) PadLinkColors.StatusBtCyan else PadLinkColors.TextPrimary,
-            fontSize = 12.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(PadLinkColors.StatusBtCyan)
+                )
+            }
+            Text(
+                text = label,
+                color = if (active) PadLinkColors.StatusBtCyan else PadLinkColors.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
     }
 }
 

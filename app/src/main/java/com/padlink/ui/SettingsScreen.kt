@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.padlink.BuildConfig
 import com.padlink.data.OsMode
 import com.padlink.data.ThreeFingerTapAction
 import com.padlink.data.TwoFingerTapAction
@@ -53,7 +54,10 @@ fun SettingsScreen(
     tapHaptics: Boolean,
     scrollTickHaptics: Boolean,
     keepScreenOn: Boolean,
+    oledDimMode: Boolean,
     draftMode: Boolean,
+    updateCheckStatus: String?,
+    isCheckingUpdates: Boolean,
     onOsModeChange: (OsMode) -> Unit,
     onSensitivityChange: (Float) -> Unit,
     onLeftHandedModeChange: (Boolean) -> Unit,
@@ -63,7 +67,9 @@ fun SettingsScreen(
     onTapHapticsChange: (Boolean) -> Unit,
     onScrollTickHapticsChange: (Boolean) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
+    onOledDimModeChange: (Boolean) -> Unit,
     onDraftModeChange: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onShowOnboarding: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -71,9 +77,13 @@ fun SettingsScreen(
     var sliderSensitivity by remember { mutableFloatStateOf(sensitivity) }
     LaunchedEffect(sensitivity) { sliderSensitivity = sensitivity }
 
+    val bgColor = if (oledDimMode) Color.Black else PadLinkColors.BgGraphite
+    val surfaceColor = if (oledDimMode) Color(0xFF0A0B0D) else PadLinkColors.SurfaceMatte
+    val dividerColor = if (oledDimMode) Color(0xFF15181E) else PadLinkColors.HairlineBorder
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = PadLinkColors.BgGraphite
+        containerColor = bgColor
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -84,7 +94,7 @@ fun SettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(PadLinkColors.SurfaceMatte)
+                    .background(surfaceColor)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -100,7 +110,7 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = PadLinkColors.HairlineBorder, thickness = 1.dp)
+            HorizontalDivider(color = dividerColor, thickness = 1.dp)
 
             Column(
                 modifier = Modifier
@@ -215,6 +225,7 @@ fun SettingsScreen(
 
                 // Haptics & Typing
                 SettingsSection("Haptics & Display") {
+                    SettingsSwitchRow("OLED / Dim mode (pure black)", oledDimMode, onOledDimModeChange)
                     SettingsSwitchRow("Keep screen on", keepScreenOn, onKeepScreenOnChange)
                     SettingsSwitchRow("Tap & button haptics", tapHaptics, onTapHapticsChange)
                     SettingsSwitchRow("Scroll-rail tick haptics", scrollTickHaptics, onScrollTickHapticsChange)
@@ -236,12 +247,37 @@ fun SettingsScreen(
 
                 // About / Privacy Card
                 SettingsSection("About & Privacy") {
-                    Text(
-                        text = "PadLink · Bluetooth HID Remote",
-                        color = PadLinkColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "PadLink v${BuildConfig.VERSION_NAME}",
+                                color = PadLinkColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (updateCheckStatus != null) {
+                                Text(
+                                    text = updateCheckStatus,
+                                    color = PadLinkColors.TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        TextButton(
+                            enabled = !isCheckingUpdates,
+                            onClick = onCheckForUpdates
+                        ) {
+                            Text(
+                                text = if (isCheckingUpdates) "Checking…" else "Check for updates",
+                                color = PadLinkColors.StatusBtCyan,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
                     Text(
                         text = "Local-only input · Optional GitHub update check · No cloud or telemetry",
                         color = PadLinkColors.TextSecondary,
