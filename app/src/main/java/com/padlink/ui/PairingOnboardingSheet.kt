@@ -51,7 +51,7 @@ fun PairingOnboardingSheet(
                     body = "Once paired, tap the BT status pill inside PadLink and pick your host—avoid tapping the host inside Android Bluetooth settings."
                 )
                 Text(
-                    text = "Zero internet permissions · No companion PC software · No cloud or telemetry",
+                    text = "Local-only input · Optional GitHub update check · No cloud or telemetry",
                     color = PadLinkColors.TextSecondary,
                     fontSize = 11.sp
                 )

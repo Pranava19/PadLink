@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.view.InputDevice
 import android.widget.Toast
@@ -40,6 +41,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -49,6 +53,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -100,10 +105,12 @@ import com.padlink.core.input.KeyMap
 import com.padlink.core.input.KeyStroke
 import com.padlink.core.transport.ConnectionState
 import com.padlink.core.transport.TransportManager
+import com.padlink.data.AppUpdateInfo
 import com.padlink.data.OsMode
 import com.padlink.data.SettingsRepository
 import com.padlink.data.ThreeFingerTapAction
 import com.padlink.data.TwoFingerTapAction
+import com.padlink.data.UpdateChecker
 import com.padlink.transport.bt.HidDescriptor
 import com.padlink.transport.bt.HidState
 import com.padlink.ui.theme.PadLinkColors
@@ -184,6 +191,11 @@ fun TrackpadScreen(
     var showDevicesDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        availableUpdate = UpdateChecker.checkForUpdate()
+    }
 
     LaunchedEffect(savedOnboardingCompleted) {
         if (!savedOnboardingCompleted) {
@@ -1252,6 +1264,59 @@ fun TrackpadScreen(
                 }
             }
         }
+    }
+
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            containerColor = PadLinkColors.BgGraphite,
+            titleContentColor = PadLinkColors.TextPrimary,
+            textContentColor = PadLinkColors.TextSecondary,
+            title = {
+                Text(
+                    text = "Update available (${update.versionTag})",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PadLinkColors.TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = if (update.releaseNotes.isNotBlank()) {
+                        update.releaseNotes
+                    } else {
+                        "A newer version of PadLink is available on GitHub Releases."
+                    },
+                    fontSize = 12.sp,
+                    color = PadLinkColors.TextSecondary
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { availableUpdate = null }) {
+                    Text("Later", color = PadLinkColors.TextSecondary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PadLinkColors.StatusBtCyan,
+                        contentColor = PadLinkColors.BgGraphite
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = {
+                        val url = update.downloadUrl
+                        availableUpdate = null
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Download", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     if (showOnboarding) {

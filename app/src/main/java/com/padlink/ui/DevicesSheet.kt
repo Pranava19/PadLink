@@ -294,7 +294,7 @@ fun DevicesSheet(
                 // About / Privacy Card
                 CardContainer {
                     Text(
-                        text = "Zero internet permissions · No companion PC software · No cloud or telemetry",
+                        text = "Local-only input · Optional GitHub update check · No cloud or telemetry",
                         fontSize = 11.sp,
                         color = PadLinkColors.TextSecondary
                     )
