@@ -9,11 +9,20 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.padlink.core.input.KeyMap
 import com.padlink.core.transport.TransportMode
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class MacroItem(
+    val label: String,
+    val modifiers: Int,
+    val keyName: String
+)
 
 enum class OsMode(val label: String) {
     WINDOWS("Windows"),
@@ -127,6 +136,17 @@ class SettingsRepository(private val context: Context) {
         prefs[KEY_ONBOARDING_COMPLETED] ?: false
     }
 
+    val macros: Flow<List<MacroItem>> = safeData.map { prefs ->
+        val raw = prefs[KEY_MACROS]
+        if (raw.isNullOrBlank()) {
+            val osRaw = prefs[KEY_OS_MODE]
+            val os = OsMode.entries.firstOrNull { it.name == osRaw } ?: OsMode.WINDOWS
+            defaultMacrosForOs(os)
+        } else {
+            decodeMacros(raw)
+        }
+    }
+
     suspend fun setSensitivity(value: Float) {
         dataStore.edit { prefs -> prefs[KEY_SENSITIVITY] = value.coerceIn(0.5f, 3.0f) }
     }
@@ -201,6 +221,41 @@ class SettingsRepository(private val context: Context) {
         dataStore.edit { prefs -> prefs[KEY_ONBOARDING_COMPLETED] = completed }
     }
 
+    suspend fun setMacros(items: List<MacroItem>) {
+        dataStore.edit { prefs -> prefs[KEY_MACROS] = encodeMacros(items) }
+    }
+
+    private fun encodeMacros(items: List<MacroItem>): String {
+        val array = JSONArray()
+        items.take(6).forEach { item ->
+            array.put(
+                JSONObject().apply {
+                    put("label", item.label)
+                    put("modifiers", item.modifiers)
+                    put("keyName", item.keyName)
+                }
+            )
+        }
+        return array.toString()
+    }
+
+    private fun decodeMacros(raw: String): List<MacroItem> {
+        return try {
+            val array = JSONArray(raw)
+            val result = mutableListOf<MacroItem>()
+            for (i in 0 until minOf(array.length(), 6)) {
+                val obj = array.optJSONObject(i) ?: continue
+                val label = obj.optString("label").takeIf { it.isNotBlank() } ?: "Macro ${i + 1}"
+                val mods = obj.optInt("modifiers", 0)
+                val keyName = obj.optString("keyName").takeIf { it.isNotBlank() } ?: "C"
+                result.add(MacroItem(label = label, modifiers = mods, keyName = keyName))
+            }
+            if (result.size == 6) result else defaultMacrosForOs(OsMode.WINDOWS)
+        } catch (_: Exception) {
+            defaultMacrosForOs(OsMode.WINDOWS)
+        }
+    }
+
     companion object {
         const val DEFAULT_SENSITIVITY: Float = 1.5f
         const val DEFAULT_SCROLL_SPEED: Float = 1.0f
@@ -237,5 +292,35 @@ class SettingsRepository(private val context: Context) {
         private val KEY_TWO_FINGER_TAP = stringPreferencesKey("two_finger_tap_action")
         private val KEY_THREE_FINGER_TAP = stringPreferencesKey("three_finger_tap_action")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        private val KEY_MACROS = stringPreferencesKey("custom_macros_json")
+
+        fun defaultMacrosForOs(osMode: OsMode): List<MacroItem> {
+            return when (osMode) {
+                OsMode.MACOS -> listOf(
+                    MacroItem("Reopen Tab", KeyMap.MOD_LMETA or KeyMap.MOD_LSHIFT, "T"),
+                    MacroItem("Snip", KeyMap.MOD_LMETA or KeyMap.MOD_LSHIFT, "4"),
+                    MacroItem("Switch App", KeyMap.MOD_LMETA, "Tab"),
+                    MacroItem("Lock", KeyMap.MOD_LCTRL or KeyMap.MOD_LMETA, "Q"),
+                    MacroItem("Copy", KeyMap.MOD_LMETA, "C"),
+                    MacroItem("Paste", KeyMap.MOD_LMETA, "V")
+                )
+                OsMode.LINUX -> listOf(
+                    MacroItem("Reopen Tab", KeyMap.MOD_LCTRL or KeyMap.MOD_LSHIFT, "T"),
+                    MacroItem("Snip", 0, "PrtSc"),
+                    MacroItem("Switch App", KeyMap.MOD_LALT, "Tab"),
+                    MacroItem("Lock", KeyMap.MOD_LMETA, "L"),
+                    MacroItem("Copy", KeyMap.MOD_LCTRL, "C"),
+                    MacroItem("Paste", KeyMap.MOD_LCTRL, "V")
+                )
+                OsMode.WINDOWS -> listOf(
+                    MacroItem("Reopen Tab", KeyMap.MOD_LCTRL or KeyMap.MOD_LSHIFT, "T"),
+                    MacroItem("Snip", KeyMap.MOD_LMETA or KeyMap.MOD_LSHIFT, "S"),
+                    MacroItem("Switch App", KeyMap.MOD_LALT, "Tab"),
+                    MacroItem("Lock", KeyMap.MOD_LMETA, "L"),
+                    MacroItem("Copy", KeyMap.MOD_LCTRL, "C"),
+                    MacroItem("Paste", KeyMap.MOD_LCTRL, "V")
+                )
+            }
+        }
     }
 }

@@ -115,6 +115,10 @@ class TransportManager(context: Context) {
         btTransport.connect(device)
     }
 
+    fun switchBtDevice(device: BluetoothDevice) {
+        btTransport.switchToDevice(device)
+    }
+
     fun disconnectBt() {
         btTransport.disconnect()
     }

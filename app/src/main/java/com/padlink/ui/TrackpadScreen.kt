@@ -167,6 +167,7 @@ fun TrackpadScreen(
     val savedScrollTickHaptics by settingsRepository.scrollTickHaptics.collectAsStateWithLifecycle(true)
     val savedKeepScreenOn by settingsRepository.keepScreenOn.collectAsStateWithLifecycle(true)
     val savedOsMode by settingsRepository.osMode.collectAsStateWithLifecycle(OsMode.WINDOWS)
+    val savedMacros by settingsRepository.macros.collectAsStateWithLifecycle(SettingsRepository.defaultMacrosForOs(OsMode.WINDOWS))
     val savedLeftHanded by settingsRepository.leftHandedMode.collectAsStateWithLifecycle(false)
     val savedPointerAccel by settingsRepository.pointerAcceleration.collectAsStateWithLifecycle(true)
     val savedTwoFingerAction by settingsRepository.twoFingerTapAction.collectAsStateWithLifecycle(TwoFingerTapAction.RIGHT_CLICK)
@@ -190,6 +191,7 @@ fun TrackpadScreen(
 
     var showDevicesDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showMacroPad by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
 
@@ -1335,6 +1337,27 @@ fun TrackpadScreen(
         )
     }
 
+    if (showMacroPad) {
+        MacroPadDialog(
+            macros = savedMacros,
+            osMode = savedOsMode,
+            onRunMacro = { item ->
+                subtleHaptic()
+                if (currentConnected) {
+                    resolveMacroKeyUsage(item.keyName)?.let { usage ->
+                        keyQueue.trySend(KeyStroke(usage, false) to item.modifiers)
+                    }
+                } else {
+                    Toast.makeText(context, "Connect to a Bluetooth host first", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onSaveMacros = { updated ->
+                scope.launch { settingsRepository.setMacros(updated) }
+            },
+            onDismiss = { showMacroPad = false }
+        )
+    }
+
     if (showDevicesDialog) {
         DevicesSheet(
             btHidState = btHidState,
@@ -1358,8 +1381,11 @@ fun TrackpadScreen(
                 } else launchDiscoverable(discoverableLauncher::launch)
             },
             onConnectBt = { device ->
-                transportManager.connectBt(device)
-                showDevicesDialog = false
+                val addr = try { device.address } catch (_: Exception) { null }
+                if (!addr.isNullOrBlank()) {
+                    scope.launch { settingsRepository.setLastDeviceAddress(addr) }
+                }
+                transportManager.switchBtDevice(device)
             },
             onDisconnectBt = { transportManager.disconnectBt() },
             onSensitivityChange = { scope.launch { settingsRepository.setSensitivity(it) } },
@@ -1370,6 +1396,10 @@ fun TrackpadScreen(
             onScrollTickHapticsChange = { scope.launch { settingsRepository.setScrollTickHaptics(it) } },
             onLeftHandedModeChange = { scope.launch { settingsRepository.setLeftHandedMode(it) } },
             onPointerAccelerationChange = { scope.launch { settingsRepository.setPointerAcceleration(it) } },
+            onOpenMacroPad = {
+                showDevicesDialog = false
+                showMacroPad = true
+            },
             onOpenAdvancedSettings = {
                 showDevicesDialog = false
                 showSettings = true

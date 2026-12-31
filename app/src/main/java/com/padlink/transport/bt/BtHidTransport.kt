@@ -632,6 +632,25 @@ class BtHidTransport(context: Context) : InputTransport {
         }
     }
 
+    fun switchToDevice(device: BluetoothDevice) {
+        val current = connectedDevice
+        if (current != null && current.address.equals(device.address, ignoreCase = true)) {
+            return
+        }
+        if (current != null) {
+            releaseAll()
+            disconnect()
+            scope.launch {
+                delay(180L)
+                if (!closed.get()) {
+                    connect(device)
+                }
+            }
+        } else {
+            connect(device)
+        }
+    }
+
     fun disconnect() {
         val hid = hidDevice ?: return
         val device = connectedDevice

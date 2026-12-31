@@ -71,14 +71,21 @@ fun DevicesSheet(
     onScrollTickHapticsChange: (Boolean) -> Unit,
     onLeftHandedModeChange: (Boolean) -> Unit,
     onPointerAccelerationChange: (Boolean) -> Unit,
+    onOpenMacroPad: () -> Unit,
     onOpenAdvancedSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var cursorSlider by remember { mutableFloatStateOf(sensitivity) }
     var scrollSlider by remember { mutableFloatStateOf(scrollSpeed) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var switchingAddress by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(sensitivity) { cursorSlider = sensitivity }
     LaunchedEffect(scrollSpeed) { scrollSlider = scrollSpeed }
+    LaunchedEffect(btHidState) {
+        if (btHidState is HidState.Connected || btHidState is HidState.Unavailable) {
+            switchingAddress = null
+        }
+    }
 
     val btBadgeColor = when (btHidState) {
         is HidState.Connected -> PadLinkColors.StatusBtCyan
@@ -169,6 +176,7 @@ fun DevicesSheet(
                         pairedDevices.forEach { device ->
                             val devAddr = try { device.address } catch (_: Exception) { null }
                             val isActive = devAddr != null && devAddr == connectedAddress
+                            val isSwitching = devAddr != null && devAddr == switchingAddress
                             OutlinedButton(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
@@ -176,10 +184,20 @@ fun DevicesSheet(
                                     containerColor = if (isActive) PadLinkColors.KeycapActiveBg else Color.Transparent,
                                     contentColor = if (isActive) PadLinkColors.StatusBtCyan else PadLinkColors.TextPrimary
                                 ),
-                                onClick = { onConnectBt(device) }
+                                onClick = {
+                                    if (!isActive) {
+                                        switchingAddress = devAddr
+                                        onConnectBt(device)
+                                    }
+                                }
                             ) {
+                                val prefix = when {
+                                    isActive -> "● Connected · "
+                                    isSwitching -> "Switching… · "
+                                    else -> "Switch · "
+                                }
                                 Text(
-                                    text = (if (isActive) "● " else "Connect · ") + safeBtDeviceLabel(device),
+                                    text = prefix + safeBtDeviceLabel(device),
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -193,6 +211,39 @@ fun DevicesSheet(
                         fontSize = 11.sp,
                         color = PadLinkColors.TextSecondary
                     )
+                }
+
+                // Macro Pad Quick Entry (keeps main trackpad uncluttered)
+                CardContainer {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Macro Pad (3×2)",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PadLinkColors.TextPrimary
+                            )
+                            Text(
+                                text = "6 customizable shortcuts",
+                                fontSize = 11.sp,
+                                color = PadLinkColors.TextSecondary
+                            )
+                        }
+                        Button(
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PadLinkColors.KeycapElevated,
+                                contentColor = PadLinkColors.StatusBtCyan
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            onClick = onOpenMacroPad
+                        ) {
+                            Text("Open", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
 
                 // Expandable Diagnostics Card
