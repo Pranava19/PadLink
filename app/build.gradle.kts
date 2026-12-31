@@ -12,13 +12,26 @@ android {
         applicationId = "com.padlink"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.4.0"
+        versionCode = 3
+        versionName = "1.5.0"
+    }
+
+    signingConfigs {
+        val ksPath = System.getenv("KEYSTORE_FILE")
+        if (!ksPath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
